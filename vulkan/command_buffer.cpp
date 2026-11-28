@@ -787,8 +787,8 @@ void CommandBuffer::barrier_prepare_generate_mipmap(const Image &image, VkImageL
 
 		if (i == 0)
 		{
-			barriers[i].oldLayout = base_level_layout;
-			barriers[i].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+			barriers[i].oldLayout = image.get_layout(base_level_layout);
+			barriers[i].newLayout = image.get_layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 			barriers[i].srcAccessMask = src_access;
 			barriers[i].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 			barriers[i].subresourceRange.baseMipLevel = 0;
@@ -797,7 +797,7 @@ void CommandBuffer::barrier_prepare_generate_mipmap(const Image &image, VkImageL
 		else
 		{
 			barriers[i].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-			barriers[i].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+			barriers[i].newLayout = image.get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
 			barriers[i].srcAccessMask = 0;
 			barriers[i].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 			barriers[i].subresourceRange.baseMipLevel = 1;
@@ -814,15 +814,13 @@ void CommandBuffer::generate_mipmap(const Image &image)
 	VkOffset3D size = { int(create_info.width), int(create_info.height), int(create_info.depth) };
 	const VkOffset3D origin = { 0, 0, 0 };
 
-	VK_ASSERT(image.get_layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL) == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-
 	VkImageMemoryBarrier2 b = { VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2 };
 	b.image = image.get_image();
 	b.subresourceRange.levelCount = 1;
 	b.subresourceRange.layerCount = image.get_create_info().layers;
 	b.subresourceRange.aspectMask = format_to_aspect_mask(image.get_format());
-	b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
-	b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+	b.oldLayout = image.get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+	b.newLayout = image.get_layout(VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
 	b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
 	b.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
 	b.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;

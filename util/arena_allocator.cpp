@@ -140,6 +140,8 @@ void SliceAllocator::init(uint32_t sub_block_size, uint32_t num_sub_blocks_in_ar
 		allocators[i].set_sub_block_size(sub_block_size << shamt[i]);
 		allocators[i].set_object_pool(&object_pool);
 	}
+
+	backing_allocator_element_count = size_t(sub_block_size) << num_sub_blocks_in_arena_log2;
 }
 
 void SliceAllocator::free(const Util::AllocatedSlice &slice)

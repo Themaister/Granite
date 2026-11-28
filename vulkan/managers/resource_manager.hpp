@@ -197,6 +197,8 @@ private:
 	MeshBufferAllocator mesh_stream_allocator;
 	MeshBufferAllocator mesh_payload_allocator;
 
+	Util::DynamicArray<Meshlet::RuntimeHeaderDecoded> meshlet_headers_cpu;
+
 	MeshEncoding mesh_encoding = MeshEncoding::Classic;
 
 	bool allocate_asset_mesh(Granite::AssetID id, const Meshlet::MeshView &view);

@@ -23,6 +23,7 @@
 #pragma once
 
 #include <stdint.h>
+#include <stddef.h>
 
 namespace Granite
 {
@@ -153,6 +154,9 @@ struct DecodeInfo
 		uint32_t vertex_offset;
 	} push;
 	uint32_t indirect_offset;
+
+	RuntimeHeaderDecoded *meshlet_headers;
+	size_t meshlet_headers_size;
 };
 
 bool decode_mesh(Vulkan::CommandBuffer &cmd, const DecodeInfo &decode_info, const MeshView &view);

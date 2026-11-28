@@ -323,6 +323,11 @@ public:
 	void free(const Util::AllocatedSlice &slice);
 	void prime(const void *opaque_meta);
 
+	size_t get_backing_allocator_element_count() const
+	{
+		return backing_allocator_element_count;
+	}
+
 protected:
 	SliceAllocator() = default;
 	void init(uint32_t sub_block_size, uint32_t num_sub_blocks_in_arena_log2, SliceBackingAllocator *alloc);
@@ -332,5 +337,6 @@ private:
 	SliceBackingAllocator *global_allocator = nullptr;
 	enum { SliceAllocatorCount = 5 };
 	Util::SliceSubAllocator allocators[SliceAllocatorCount];
+	size_t backing_allocator_element_count = 0;
 };
 }

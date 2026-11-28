@@ -97,7 +97,7 @@ uint64_t ResourceManager::estimate_cost_asset(Granite::AssetID id, Granite::File
 	if (assets[id.id].asset_class == Granite::AssetClass::Mesh)
 	{
 		// Compression factor of 2x is reasonable to assume.
-		if (mesh_encoding == MeshEncoding::VBOAndIBOMDI)
+		if (mesh_encoding == MeshEncoding::VBOAndIBOMDI || mesh_encoding == MeshEncoding::MeshletDecoded)
 			return file.get_size() * 2;
 		else
 			return file.get_size();
@@ -113,10 +113,10 @@ void ResourceManager::init_mesh_assets()
 {
 	Internal::MeshGlobalAllocator::PrimeOpaque opaque = {};
 	opaque.domain = BufferDomain::Device;
-	opaque.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 
 	if (device->get_device_features().mesh_shader_features.meshShader)
 	{
+		// Should probably pick Decoded if RT is enabled, otherwise Encoded.
 		mesh_encoding = MeshEncoding::MeshletDecoded;
 		LOGI("Opting in to meshlet path.\n");
 	}
@@ -185,6 +185,9 @@ void ResourceManager::init_mesh_assets()
 			               VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 			indirect_buffer_allocator.prime(&opaque);
 		}
+
+		if (mesh_encoding == MeshEncoding::MeshletDecoded)
+			meshlet_headers_cpu.reserve(Meshlet::ChunkFactor * indirect_buffer_allocator.get_backing_allocator_element_count());
 	}
 	else
 	{
@@ -593,6 +596,12 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 
 				info.indirect = indirect_buffer_allocator.get_buffer(0, 0);
 				info.indirect_offset = asset.mesh.indirect_or_header.offset;
+			}
+
+			if (mesh_encoding == MeshEncoding::MeshletDecoded)
+			{
+				info.meshlet_headers = meshlet_headers_cpu.data() + info.indirect_offset * Meshlet::ChunkFactor;
+				info.meshlet_headers_size = view.num_bounds_256 * Meshlet::ChunkFactor;
 			}
 
 			Meshlet::decode_mesh(*cmd, info, view);

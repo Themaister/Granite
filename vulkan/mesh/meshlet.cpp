@@ -92,8 +92,9 @@ MeshView create_mesh_view(const Granite::FileMapping &mapping)
 }
 
 static void upload_indirect_buffer(CommandBuffer &cmd, const Vulkan::Buffer &indirect_buffer, uint32_t alloc_offset,
-                                   const MeshView &view, RuntimeStyle runtime_style,
-                                   uint32_t global_prim_offset, uint32_t global_vert_offset)
+                                   const MeshView &view, RuntimeStyle runtime_style, uint32_t global_prim_offset,
+                                   uint32_t global_vert_offset, RuntimeHeaderDecoded *meshlet_headers,
+                                   size_t meshlet_headers_size)
 {
 	size_t total_padded_meshlets = view.num_bounds_256 * ChunkFactor;
 	size_t total_meshlets = view.format_header->meshlet_count;
@@ -114,10 +115,15 @@ static void upload_indirect_buffer(CommandBuffer &cmd, const Vulkan::Buffer &ind
 			uint32_t prim_count = counts.prim_count;
 			uint32_t vert_count = counts.vert_count;
 
-			indirect[i].primitive_offset = prim_offset;
-			indirect[i].vertex_offset = vert_offset;
-			indirect[i].primitive_count = prim_count;
-			indirect[i].vertex_count = vert_count;
+			RuntimeHeaderDecoded header = {};
+			header.primitive_offset = prim_offset;
+			header.vertex_offset = vert_offset;
+			header.primitive_count = prim_count;
+			header.vertex_count = vert_count;
+
+			indirect[i] = header;
+			if (i < meshlet_headers_size)
+				meshlet_headers[i] = header;
 
 			prim_offset += prim_count;
 			vert_offset += vert_count;
@@ -125,6 +131,12 @@ static void upload_indirect_buffer(CommandBuffer &cmd, const Vulkan::Buffer &ind
 
 		memset(indirect + total_meshlets, 0,
 		       (total_padded_meshlets - total_meshlets) * sizeof(RuntimeHeaderDecoded));
+
+		if (meshlet_headers_size > total_meshlets)
+		{
+			memset(meshlet_headers + total_meshlets, 0,
+			       (meshlet_headers_size - total_meshlets) * sizeof(RuntimeHeaderDecoded));
+		}
 	}
 	else
 	{
@@ -272,7 +284,8 @@ bool decode_mesh(CommandBuffer &cmd, const DecodeInfo &info, const MeshView &vie
 	if (info.indirect)
 	{
 		upload_indirect_buffer(cmd, *info.indirect, info.indirect_offset, view, info.runtime_style,
-		                       info.push.primitive_offset, info.push.vertex_offset);
+		                       info.push.primitive_offset, info.push.vertex_offset, info.meshlet_headers,
+		                       info.meshlet_headers_size);
 	}
 
 	return true;

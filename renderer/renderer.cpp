@@ -521,13 +521,20 @@ void Renderer::bind_scene_transform_parameters(Vulkan::CommandBuffer &cmd, const
 		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_NODE_AABBS, *buf);
 	if (auto *buf = transforms->get_scene_task_buffer())
 		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_TASK_BUFFER, *buf);
-	if (auto *buf = cmd.get_device().get_resource_manager().get_meshlet_header_buffer())
-		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_HEADER_BUFFER, *buf);
-	if (auto *buf = cmd.get_device().get_resource_manager().get_meshlet_stream_header_buffer())
-		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_STREAM_HEADER_BUFFER, *buf);
-	if (auto *buf = cmd.get_device().get_resource_manager().get_meshlet_payload_buffer())
-		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_PAYLOAD_BUFFER, *buf);
-	if (auto *buf = cmd.get_device().get_resource_manager().get_cluster_bounds_buffer())
+
+	auto &manager = cmd.get_device().get_resource_manager();
+
+	if (manager.get_mesh_encoding() == ResourceManager::MeshEncoding::MeshletEncoded)
+	{
+		if (auto *buf = manager.get_meshlet_header_buffer())
+			cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_HEADER_BUFFER, *buf);
+		if (auto *buf = manager.get_meshlet_stream_header_buffer())
+			cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_STREAM_HEADER_BUFFER, *buf);
+		if (auto *buf = manager.get_meshlet_payload_buffer())
+			cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_PAYLOAD_BUFFER, *buf);
+	}
+
+	if (auto *buf = manager.get_cluster_bounds_buffer())
 		cmd.set_storage_buffer(0, BINDING_GLOBAL_SCENE_MESHLET_CLUSTER_BOUNDS, *buf);
 	if (auto *view = context.get_scene_hiz_view())
 		cmd.set_texture(0, BINDING_GLOBAL_SCENE_MESHLET_HIZ, *view);
@@ -783,6 +790,24 @@ void Renderer::render_mesh_assets(Vulkan::CommandBuffer &cmd, const RenderContex
 		auto key = VariantSignatureKey::build(pipe, attribute_mask, texture_mask, variant_id);
 		auto *prog = suite[ecast(RenderableType::Meshlet)].get_program(key);
 		cmd.set_program(prog);
+
+		if (encoding == ResourceManager::MeshEncoding::MeshletDecoded)
+		{
+			auto *indirect = manager.get_indirect_buffer();
+			auto *ibo = manager.get_index_buffer();
+			auto *pos = manager.get_position_buffer();
+			auto *attr = manager.get_attribute_buffer();
+			cmd.set_storage_buffer(3, 2, *indirect);
+			cmd.set_storage_buffer(3, 3, *ibo);
+			cmd.set_storage_buffer(3, 4, *pos);
+			cmd.set_storage_buffer(3, 5, *attr);
+
+			if (skinned)
+			{
+				auto *skinning = manager.get_skinning_buffer();
+				cmd.set_storage_buffer(3, 6, *skinning);
+			}
+		}
 
 		bind_meshlet_culling_ubo(cmd, 3, 0, context, cmd.get_viewport(),
 		                         (options & FRONT_FACE_CLOCKWISE_BIT) != 0);
@@ -1223,14 +1248,24 @@ void ShaderSuiteResolver::init_shader_suite(Device &device, ShaderSuite &suite,
 			}
 			break;
 		case ResourceManager::MeshEncoding::MeshletDecoded:
-			suite.init_graphics(&device.get_shader_manager(), "builtin://shaders/meshlet.task",
-			                    "builtin://shaders/meshlet_decoded.mesh", "builtin://shaders/meshlet.frag");
+			if (renderer == RendererType::MotionVector)
+			{
+				suite.init_graphics(&device.get_shader_manager(), "builtin://shaders/meshlet.task",
+				                    "builtin://shaders/meshlet_decoded_mv.mesh",
+				                    "builtin://shaders/static_mesh_mv.frag");
+			}
+			else
+			{
+				suite.init_graphics(&device.get_shader_manager(), "builtin://shaders/meshlet.task",
+				                    "builtin://shaders/meshlet_decoded.mesh", "builtin://shaders/meshlet.frag");
+			}
 			break;
 		case ResourceManager::MeshEncoding::MeshletEncoded:
 			if (renderer == RendererType::MotionVector)
 			{
 				suite.init_graphics(&device.get_shader_manager(), "builtin://shaders/meshlet.task",
-				                    "builtin://shaders/meshlet_encoded_mv.mesh", "builtin://shaders/static_mesh_mv.frag");
+				                    "builtin://shaders/meshlet_encoded_mv.mesh",
+				                    "builtin://shaders/static_mesh_mv.frag");
 			}
 			else
 			{

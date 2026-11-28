@@ -117,7 +117,7 @@ void ResourceManager::init_mesh_assets()
 
 	if (device->get_device_features().mesh_shader_features.meshShader)
 	{
-		mesh_encoding = MeshEncoding::MeshletEncoded;
+		mesh_encoding = MeshEncoding::MeshletDecoded;
 		LOGI("Opting in to meshlet path.\n");
 	}
 	else
@@ -146,11 +146,20 @@ void ResourceManager::init_mesh_assets()
 		unsigned index_size;
 
 		if (mesh_encoding == MeshEncoding::Classic)
+		{
 			index_size = sizeof(uint32_t);
-		else if (device->get_device_features().vk14_features.indexTypeUint8)
+		}
+		else if (device->get_device_features().vk14_features.indexTypeUint8 &&
+		         mesh_encoding == MeshEncoding::VBOAndIBOMDI)
+		{
 			index_size = sizeof(uint8_t);
+		}
 		else
+		{
+			// For RT + mesh pipeline, we really need 16-bit indices even when it's strictly not necessary since RT
+			// doesn't support 8-bit indices at the moment.
 			index_size = sizeof(uint16_t);
+		}
 
 		index_buffer_allocator.set_element_size(0, 3 * index_size); // 8-bit or 32-bit indices.
 		attribute_buffer_allocator.set_soa_count(3);
@@ -556,8 +565,11 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 			info.target_style = view.format_header->style;
 			if (mesh_encoding == MeshEncoding::Classic)
 				info.flags |= Meshlet::DECODE_MODE_UNROLLED_MESH;
-			else if (!device->get_device_features().vk14_features.indexTypeUint8)
+			else if (!device->get_device_features().vk14_features.indexTypeUint8 ||
+			         mesh_encoding == MeshEncoding::MeshletDecoded)
+			{
 				info.flags |= Meshlet::DECODE_MODE_INDEX_16;
+			}
 			info.ibo = index_buffer_allocator.get_buffer(0, 0);
 
 			for (unsigned i = 0; i < 3; i++)

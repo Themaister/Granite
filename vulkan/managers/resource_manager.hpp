@@ -28,6 +28,8 @@
 #include "meshlet.hpp"
 #include "arena_allocator.hpp"
 #include "small_vector.hpp"
+#include "rtas.hpp"
+#include "query_pool.hpp"
 #include <mutex>
 #include <condition_variable>
 
@@ -148,6 +150,7 @@ private:
 	Granite::AssetManager *manager = nullptr;
 
 	void latch_handles() override;
+	void iterate_process_meshes() override;
 	uint64_t estimate_cost_asset(Granite::AssetID id, Granite::File &file) override;
 	void instantiate_asset(Granite::AssetManager &manager, Granite::TaskGroup *task,
 	                       Granite::AssetID id, Granite::File &file) override;
@@ -161,6 +164,8 @@ private:
 		struct
 		{
 			Util::AllocatedSlice index_or_payload, attr_or_stream, indirect_or_header;
+			RTASHandle rtas;
+			QueryPoolHandle rtas_compaction;
 			DrawCall draw;
 		} mesh;
 		Granite::AssetClass asset_class = Granite::AssetClass::ImageZeroable;
@@ -174,6 +179,9 @@ private:
 	std::vector<const ImageView *> views;
 	std::vector<DrawCall> draws;
 	std::vector<Granite::AssetID> updates;
+
+	std::vector<Granite::AssetID> pending_blas_builds;
+	std::vector<Granite::AssetID> pending_blas_compactions;
 
 	ImageHandle fallback_color;
 	ImageHandle fallback_normal;

@@ -377,6 +377,7 @@ void AssetManager::iterate(ThreadGroup *group)
 		     static_cast<unsigned long long>(activated_cost_this_iteration / 1024));
 	}
 
+	iface->iterate_process_meshes();
 	iface->latch_handles();
 	timestamp++;
 }

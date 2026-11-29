@@ -88,6 +88,7 @@ public:
 
 	// Called in AssetManager::iterate().
 	virtual void latch_handles() = 0;
+	virtual void iterate_process_meshes() = 0;
 };
 
 class AssetManager final : public AssetManagerInterface

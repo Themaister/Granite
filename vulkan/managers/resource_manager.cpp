@@ -168,8 +168,12 @@ void ResourceManager::init_mesh_assets()
 		attribute_buffer_allocator.set_element_size(2, sizeof(uint32_t) * 2);
 
 		opaque.usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		if (mesh_encoding == MeshEncoding::MeshletDecoded && device->get_device_features().rtas_features.accelerationStructure)
+			opaque.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 		index_buffer_allocator.prime(&opaque);
 		opaque.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+		if (mesh_encoding == MeshEncoding::MeshletDecoded && device->get_device_features().rtas_features.accelerationStructure)
+			opaque.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 		attribute_buffer_allocator.prime(&opaque);
 
 		if (mesh_encoding != MeshEncoding::Classic)
@@ -606,11 +610,24 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 
 			Meshlet::decode_mesh(*cmd, info, view);
 
-			Semaphore sem;
-			device->submit(cmd, nullptr, 1, &sem);
-			device->add_wait_semaphore(CommandBuffer::Type::Generic, std::move(sem),
+			bool rtas = mesh_encoding == MeshEncoding::MeshletDecoded &&
+			            device->get_device_features().rtas_features.accelerationStructure;
+
+			Semaphore sem[2];
+			device->submit(cmd, nullptr, rtas ? 2 : 1, sem);
+			device->add_wait_semaphore(CommandBuffer::Type::Generic, std::move(sem[0]),
 			                           VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
+			                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
 			                           VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, false);
+
+			if (rtas)
+			{
+				pending_blas_builds.push_back(id);
+				device->add_wait_semaphore(CommandBuffer::Type::AsyncCompute, std::move(sem[1]),
+				                           VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR |
+				                               VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+				                           false);
+			}
 		}
 	}
 
@@ -751,6 +768,104 @@ void ResourceManager::latch_handles()
 		}
 	}
 	updates.clear();
+}
+
+void ResourceManager::iterate_process_meshes()
+{
+	if (!device->get_device_features().rtas_features.accelerationStructure)
+		return;
+
+	Util::SmallVector<BottomRTASGeometry> geometries;
+
+	if (!pending_blas_builds.empty())
+	{
+		auto cmd = device->request_command_buffer(CommandBuffer::Type::AsyncCompute);
+		cmd->begin_rtas_batch();
+
+		for (auto &id : pending_blas_builds)
+		{
+			auto &asset = assets[id.id];
+			if (!asset.latchable)
+				continue;
+
+			VK_ASSERT(asset.asset_class == Granite::AssetClass::Mesh);
+
+			auto num_geometries = asset.mesh.draw.meshlet.count * Meshlet::ChunkFactor;
+			geometries.resize(num_geometries);
+			auto *headers = meshlet_headers_cpu.data() + asset.mesh.draw.meshlet.offset * Meshlet::ChunkFactor;
+			auto *vbo = get_position_buffer();
+			auto *ibo = get_index_buffer();
+
+			for (uint32_t i = 0; i < num_geometries; i++)
+			{
+				auto &header = headers[i];
+				auto &geom = geometries[i];
+
+				geom.format = VK_FORMAT_R32G32B32_SFLOAT;
+				geom.ibo = ibo->get_device_address() + header.primitive_offset * sizeof(uint16_t) * 3;
+				geom.vbo = vbo->get_device_address() + header.vertex_offset * sizeof(float) * 3;
+				geom.index_type = VK_INDEX_TYPE_UINT16;
+				geom.stride = sizeof(float) * 3;
+				geom.num_primitives = header.primitive_count;
+				geom.num_vertices = header.vertex_count;
+				geom.transform = 0;
+			}
+
+			BottomRTASCreateInfo blas_info = {};
+			blas_info.mode = asset.mesh.draw.meshlet.style == Meshlet::MeshStyle::Skinned ?
+				BLASMode::Skinned : BLASMode::Static;
+			blas_info.geometries = geometries.data();
+			blas_info.count = geometries.size();
+
+			asset.mesh.rtas = device->create_rtas(blas_info, cmd.get(), &asset.mesh.rtas_compaction);
+
+			// Once we get back the query for compacted size, we'll build a more optimal BLAS.
+			pending_blas_compactions.push_back(id);
+		}
+
+		cmd->end_rtas_batch();
+
+		// The bottom RTAS we build will only be consumed in same queue by either compaction or TLAS build,
+		// or something like that.
+		cmd->barrier(
+		    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+		    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+
+		device->submit(cmd);
+		pending_blas_builds.clear();
+	}
+
+	if (!pending_blas_compactions.empty())
+	{
+		auto cmd = device->request_command_buffer(CommandBuffer::Type::AsyncCompute);
+
+		auto itr = pending_blas_compactions.begin();
+		for (; itr != pending_blas_compactions.end(); ++itr)
+		{
+			auto &asset = assets[itr->id];
+			if (!asset.latchable)
+				continue;
+
+			if (!asset.mesh.rtas_compaction)
+				continue;
+
+			if (!asset.mesh.rtas_compaction->is_signalled())
+				break;
+
+			auto size = asset.mesh.rtas_compaction->get_value();
+			auto rtas = device->create_rtas(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, size);
+			cmd->compact_rtas(*rtas, *asset.mesh.rtas);
+			asset.mesh.rtas = std::move(rtas);
+		}
+
+		pending_blas_compactions.erase(pending_blas_compactions.begin(), itr);
+
+		cmd->barrier(
+		    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
+		    VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_2_ACCELERATION_STRUCTURE_READ_BIT_KHR);
+
+		device->submit(cmd);
+	}
 }
 
 const Buffer *ResourceManager::get_index_buffer() const
@@ -898,6 +1013,8 @@ uint32_t MeshGlobalAllocator::allocate(uint32_t count)
 		             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT |
 		             VK_BUFFER_USAGE_TRANSFER_DST_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT |
 		             VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT;
+		if (device.get_device_features().rtas_features.accelerationStructure)
+			info.usage |= VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 		info.domain = BufferDomain::Device;
 
 		if (preallocated[soa_index] && preallocated[soa_index]->get_create_info().size >= info.size)

@@ -582,8 +582,17 @@ const char *SceneTransformManager::get_ident() const
 
 Vulkan::CommandBuffer::Type SceneTransformManager::owning_queue_type() const
 {
-	// The transfers are very small, and we don't want to incur cross-queue penalties.
-	return Vulkan::CommandBuffer::Type::Generic;
+	if (device->get_resource_manager().get_mesh_encoding() == Vulkan::ResourceManager::MeshEncoding::MeshletDecoded &&
+	    device->get_device_features().rtas_features.accelerationStructure)
+	{
+		// If we're going to build acceleration structures, we better do that in async compute.
+		return Vulkan::CommandBuffer::Type::AsyncCompute;
+	}
+	else
+	{
+		// The transfers are very small, and we don't want to incur cross-queue penalties.
+		return Vulkan::CommandBuffer::Type::Generic;
+	}
 }
 
 void SceneTransformManager::add_render_passes(RenderGraph &graph)

@@ -655,6 +655,8 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 		}
 	}
 
+	asset.mesh.base_cost = cost;
+
 	std::lock_guard<std::mutex> holder{lock};
 	updates.push_back(id);
 	manager_.update_cost(id, ret ? cost : 0);
@@ -818,6 +820,7 @@ void ResourceManager::iterate_process_meshes()
 			blas_info.count = geometries.size();
 
 			asset.mesh.rtas = device->create_rtas(blas_info, cmd.get(), &asset.mesh.rtas_compaction);
+			manager->update_cost(id, asset.mesh.base_cost + asset.mesh.rtas->get_backing_size());
 
 			// Once we get back the query for compacted size, we'll build a more optimal BLAS.
 			pending_blas_compactions.push_back(id);
@@ -856,6 +859,7 @@ void ResourceManager::iterate_process_meshes()
 			auto rtas = device->create_rtas(VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR, size);
 			cmd->compact_rtas(*rtas, *asset.mesh.rtas);
 			asset.mesh.rtas = std::move(rtas);
+			manager->update_cost(*itr, asset.mesh.base_cost + asset.mesh.rtas->get_backing_size());
 		}
 
 		pending_blas_compactions.erase(pending_blas_compactions.begin(), itr);

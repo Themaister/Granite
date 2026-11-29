@@ -105,6 +105,11 @@ public:
 		return bda;
 	}
 
+	inline VkDeviceSize get_backing_size() const
+	{
+		return backing->get_create_info().size;
+	}
+
 	VkDeviceSize get_scratch_size(BuildMode mode) const;
 
 	inline void set_scratch_size(VkDeviceSize build_size_, VkDeviceSize update_size_)

@@ -167,6 +167,7 @@ private:
 			RTASHandle rtas;
 			QueryPoolHandle rtas_compaction;
 			DrawCall draw;
+			uint64_t base_cost;
 		} mesh;
 		Granite::AssetClass asset_class = Granite::AssetClass::ImageZeroable;
 		bool latchable = false;

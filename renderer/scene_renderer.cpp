@@ -712,6 +712,72 @@ MDICall SceneTransformManager::get_mdi_call_parameters(
 	return call;
 }
 
+Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
+{
+	auto &manager = device->get_resource_manager();
+
+	std::vector<VkAccelerationStructureInstanceKHR> instances;
+	Util::DynamicArray<Vulkan::RTASInstance> ptr_instances;
+
+	for (auto &elem : *meshlets)
+	{
+		auto &mesh = static_cast<MeshAssetRenderable &>(*get_component<RenderableComponent>(elem)->renderable);
+		auto &transform = *get_component<RenderInfoComponent>(elem);
+		auto range = manager.get_mesh_draw_range(mesh.get_asset_id());
+		if (range.meshlet.count == 0)
+			continue;
+
+		bool skinned = (mesh.flags & RENDERABLE_MESH_ASSET_SKINNED_BIT) != 0;
+
+		// TODO. We'll need to do compute skinning to create a new position buffer,
+		// then build a new BLAS via update.
+		if (skinned)
+			continue;
+
+		const Vulkan::RTAS *blas = manager.get_bottom_acceleration_structure(mesh.get_asset_id());
+		if (!blas)
+			continue;
+
+		uint32_t mask = 0x1;
+		if (mesh.get_mesh_draw_pipeline() == DrawPipeline::AlphaBlend)
+			mask = 0x4;
+		else if (mesh.get_mesh_draw_pipeline() == DrawPipeline::AlphaTest)
+			mask = 0x2;
+
+		if (skinned)
+			mask |= 0x8;
+
+		VkAccelerationStructureInstanceKHR instance = {};
+		static_assert(sizeof(instance.transform) == sizeof(transform.get_world_transform()), "Invalid mat_affine size");
+		memcpy(&instance.transform, &transform.get_world_transform(), sizeof(mat_affine));
+		instance.mask = mask;
+		instance.accelerationStructureReference = blas->get_device_address();
+		instance.instanceCustomIndex = range.meshlet.offset;
+		instance.instanceShaderBindingTableRecordOffset = mesh.get_material_flags();
+
+		if (mesh.get_mesh_draw_pipeline() == DrawPipeline::Opaque)
+			instance.flags = VK_GEOMETRY_INSTANCE_FORCE_OPAQUE_BIT_KHR;
+		else
+			instance.flags = VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
+
+		instances.push_back(instance);
+	}
+
+	// TODO: Maybe support a plain linear array too ... ?
+	ptr_instances.reserve(instances.size());
+	for (size_t i = 0, n = instances.size(); i < n; i++)
+		ptr_instances[i] = { &instances[i], 0 };
+
+	Vulkan::TopRTASCreateInfo tlas_info = {};
+	tlas_info.count = instances.size();
+	tlas_info.instances = ptr_instances.data();
+
+	cmd.begin_rtas_batch();
+	auto new_tlas = cmd.get_device().create_rtas(tlas_info, &cmd);
+	cmd.end_rtas_batch();
+	return new_tlas;
+}
+
 void SceneTransformManager::update_task_buffer(Vulkan::CommandBuffer &cmd)
 {
 	unsigned num_task_instances_per_kind[NumDrawTypes] = {};
@@ -854,6 +920,10 @@ void SceneTransformManager::update_scene_buffers()
 	if (!scene)
 		return;
 
+	bool tlas_build = device->get_resource_manager().get_mesh_encoding() ==
+	                  Vulkan::ResourceManager::MeshEncoding::MeshletDecoded &&
+	                  device->get_device_features().rtas_features.accelerationStructure;
+
 	auto cmd = acquire_internal(*device, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT,
 	                            VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
 
@@ -889,8 +959,26 @@ void SceneTransformManager::update_scene_buffers()
 		for (auto &ctx : per_context_data)
 			update_span(*cmd, *ctx.occlusions, static_cast<const uint32_t *>(nullptr), occlusion_span);
 
-	release_internal(cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT,
-	                 VK_ACCESS_TRANSFER_WRITE_BIT);
+	if (tlas_build)
+	{
+		cmd->barrier(VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+		             VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+		             VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR |
+		             VK_ACCESS_2_SHADER_READ_BIT);
+
+		tlas = build_tlas(*cmd);
+
+		release_internal(
+			cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT |
+			     VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+			VK_ACCESS_TRANSFER_WRITE_BIT | VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR);
+	}
+	else
+	{
+		tlas.reset();
+		release_internal(cmd, VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_CLEAR_BIT,
+						 VK_ACCESS_TRANSFER_WRITE_BIT);
+	}
 
 	scene->clear_updates();
 }

@@ -123,6 +123,15 @@ public:
 			return {};
 	}
 
+	const Vulkan::RTAS *get_bottom_acceleration_structure(Granite::AssetID id) const
+	{
+		if (id.id < assets.size())
+			if (assets[id.id].asset_class == Granite::AssetClass::Mesh)
+				return assets[id.id].mesh.rtas.get();
+
+		return nullptr;
+	}
+
 	MeshEncoding get_mesh_encoding() const
 	{
 		return mesh_encoding;
@@ -144,6 +153,8 @@ public:
 	bool mesh_rendering_is_hierarchical_task() const;
 	bool mesh_rendering_is_local_invocation_indexed() const;
 	bool mesh_rendering_is_wave_culled() const;
+
+	const Meshlet::RuntimeHeaderDecoded *get_meshlet_indirect_buffer_cpu() const { return meshlet_headers_cpu.data(); }
 
 private:
 	Device *device;

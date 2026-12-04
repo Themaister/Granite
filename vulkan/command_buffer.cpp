@@ -454,7 +454,7 @@ void CommandBuffer::barrier(const VkDependencyInfo &dep)
 	if (stages & VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT)
 		LOGW("Using deprecated TOP_OF_PIPE stage.\n");
 
-	if (access & VK_ACCESS_SHADER_READ_BIT)
+	if ((access & VK_ACCESS_SHADER_READ_BIT) && !(stages & VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR))
 		LOGW("Using deprecated SHADER_READ access.\n");
 	if (stages & VK_ACCESS_SHADER_WRITE_BIT)
 		LOGW("Using deprecated SHADER_WRITE access.\n");
@@ -4196,6 +4196,7 @@ void CommandBuffer::build_tlas_batch()
 	}
 
 	required_scratch_storage += rtas_batch.instances.size() * sizeof(VkDeviceAddress);
+	required_scratch_storage = std::max<VkDeviceSize>(required_scratch_storage, 64);
 
 	// Could add scratch for this, but we shouldn't be building more than one TLAS per frame or something ...
 	BufferCreateInfo scratch_info = {};

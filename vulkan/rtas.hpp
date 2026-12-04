@@ -61,6 +61,7 @@ struct BottomRTASGeometry
 	uint32_t num_primitives;
 
 	VkDeviceAddress transform;
+	VkGeometryFlagsKHR flags;
 };
 
 struct BottomRTASCreateInfo

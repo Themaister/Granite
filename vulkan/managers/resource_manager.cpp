@@ -811,6 +811,10 @@ void ResourceManager::iterate_process_meshes()
 				geom.num_primitives = header.primitive_count;
 				geom.num_vertices = header.vertex_count;
 				geom.transform = 0;
+
+				// Only needed if we have alpha blended stuff, and we don't know that here.
+				// Hopefully doesn't affect perf too much.
+				geom.flags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
 			}
 
 			BottomRTASCreateInfo blas_info = {};

@@ -102,7 +102,7 @@ rayQueryEXT ray_query;
 float sample_shadow(vec3 pos)
 {
     rayQueryInitializeEXT(ray_query, uRTAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipAABBEXT,
-            0x8 | 0x1 | 0x2, pos, 0.001, registers.sun_direction, 10000000.0);
+            0x8 | 0x1 | 0x2, pos, 0.0, registers.sun_direction, 10000000.0);
 
     while (rayQueryProceedEXT(ray_query))
     {
@@ -131,6 +131,8 @@ void main()
     // Reconstruct positions.
     vec4 clip = vClip + depth * registers.inverse_view_projection_col2;
     vec3 pos = clip.xyz / clip.w;
+
+    pos += 0.001 * N;
 
     float ndotl = clamp(dot(N, registers.sun_direction), 0.0, 1.0);
 

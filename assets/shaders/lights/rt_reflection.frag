@@ -5,6 +5,7 @@
 #extension GL_EXT_scalar_block_layout : require
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_ray_tracing_position_fetch : require
 
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
@@ -112,7 +113,7 @@ rayQueryEXT ray_query;
 float sample_shadow(vec3 pos)
 {
     rayQueryInitializeEXT(ray_query, uRTAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipAABBEXT,
-            0x8 | 0x1 | 0x2, pos, 0.001, registers.sun_direction, 10000000.0);
+            0x8 | 0x1 | 0x2, pos, 0.0, registers.sun_direction, 10000000.0);
 
     while (rayQueryProceedEXT(ray_query))
     {
@@ -180,8 +181,25 @@ void main()
         vec3 reflect_pos = pos + dir * rayQueryGetIntersectionTEXT(ray_query, true);
         vec3 base_color = sample_material(meshlet_index, prim_id, material_index, bary);
 
+        vec3 positions[3];
+        rayQueryGetIntersectionTriangleVertexPositionsEXT(ray_query, true, positions);
+
+        vec3 object_dir = rayQueryGetIntersectionObjectRayDirectionEXT(ray_query, true);
+        vec3 normal = cross(positions[1] - positions[0], positions[2] - positions[0]);
+        if (dot(normal, object_dir) > 0.0)
+            normal = -normal;
+
+        // We don't support non-uniform scale at the moment.
+        // Otherwise we could transform each vertex position individually.
+        mat4x3 object_to_world = rayQueryGetIntersectionObjectToWorldEXT(ray_query, true);
+        normal = normalize(object_to_world * vec4(normal, 0.0));
+
+        reflect_pos += normal * 0.001;
+
+        float ndotl = clamp(dot(normal, registers.sun_direction), 0.0, 1.0);
+
         // For testing purposes.
-        FragColor = 0.0 * registers.sun_color * (0.1 + 0.9 * sample_shadow(reflect_pos)) * base_color;
+        FragColor = 0.1 * ndotl * registers.sun_color * (0.1 + 0.9 * sample_shadow(reflect_pos)) * base_color;
     }
     else
     {

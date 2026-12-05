@@ -9,6 +9,8 @@
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
 
+// This is only a test shader. The lighting model is obviously completely busted.
+
 layout(set = 2, binding = 0) uniform accelerationStructureEXT uRTAS;
 layout(set = 2, binding = 1) uniform sampler uSamp[2];
 layout(set = 1, binding = 0) uniform texture2D uImages[];

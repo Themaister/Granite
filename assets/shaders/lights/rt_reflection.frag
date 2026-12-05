@@ -10,6 +10,8 @@
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
 
+// This is only a test shader. The lighting model is obviously completely busted.
+
 layout(set = 2, binding = 0) uniform accelerationStructureEXT uRTAS;
 layout(set = 2, binding = 1) uniform sampler uSamp[2];
 layout(set = 1, binding = 0) uniform texture2D uImages[];
@@ -64,6 +66,8 @@ layout(std430, push_constant) uniform Registers
     vec3 sun_direction;
     vec3 sun_color;
 } registers;
+
+// Should be possible to move a lot of this out to common headers.
 
 bool resolve_material_uv(uint meshlet_index, uint prim_id, uint material_index, vec2 bary,
         out uint tex_index, out uint samp_index, out vec2 uv)
@@ -181,6 +185,9 @@ void main()
         vec3 reflect_pos = pos + dir * rayQueryGetIntersectionTEXT(ray_query, true);
         vec3 base_color = sample_material(meshlet_index, prim_id, material_index, bary);
 
+        // If this is a skinned mesh, we don't have to worry about saving the transformed vertices anywhere.
+        // We also don't really care about normal maps or smooth normals since these are only used for reflections,
+        // and we're not going to see that level of detail anyway.
         vec3 positions[3];
         rayQueryGetIntersectionTriangleVertexPositionsEXT(ray_query, true, positions);
 
@@ -194,6 +201,8 @@ void main()
         mat4x3 object_to_world = rayQueryGetIntersectionObjectToWorldEXT(ray_query, true);
         normal = normalize(object_to_world * vec4(normal, 0.0));
 
+        // Bias the ray start slightly away from the triangle so we don't get a false hit.
+        // We don't use back-face culling here.
         reflect_pos += normal * 0.001;
 
         float ndotl = clamp(dot(normal, registers.sun_direction), 0.0, 1.0);

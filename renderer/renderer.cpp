@@ -1219,6 +1219,43 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		cmd.set_program("builtin://shaders/lights/fog.vert", "builtin://shaders/lights/fog.frag");
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
+
+	if (const auto *tlas = context.get_scene_transform_parameters()->get_tlas())
+	{
+		// Testing only for now.
+		GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+		cmd.set_rtas(2, 0, *tlas);
+		cmd.set_sampler(2, 1, StockSampler::LinearWrap);
+		cmd.set_sampler(2, 2, StockSampler::LinearClamp);
+
+		auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+		auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+		auto *position = cmd.get_device().get_resource_manager().get_position_buffer();
+		auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
+
+		struct ReflectionsPush
+		{
+			alignas(16) vec4 inv_view_proj_col2;
+			alignas(16) vec3 camera_pos;
+		} reflections_push = {};
+
+		reflections_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
+		reflections_push.camera_pos = context.get_render_parameters().camera_position;
+		cmd.push_constants(&reflections_push, 0, sizeof(reflections_push));
+
+		if (indirect && index && position && attribute)
+		{
+			cmd.set_storage_buffer(3, 4, *indirect);
+			cmd.set_storage_buffer(3, 5, *index);
+			cmd.set_storage_buffer(3, 6, *position);
+			cmd.set_storage_buffer(3, 7, *attribute);
+
+			cmd.set_program("builtin://shaders/lights/directional.vert",
+							"builtin://shaders/lights/rt_reflection.frag");
+
+			CommandBufferUtil::draw_fullscreen_quad(cmd);
+		}
+	}
 }
 
 void ShaderSuiteResolver::init_shader_suite(Device &device, ShaderSuite &suite,

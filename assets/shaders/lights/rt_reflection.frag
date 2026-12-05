@@ -9,8 +9,8 @@
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
 
-layout(set = 0, binding = 0) uniform accelerationStructureEXT uRTAS;
-layout(set = 0, binding = 1) uniform sampler uSamp[2];
+layout(set = 2, binding = 0) uniform accelerationStructureEXT uRTAS;
+layout(set = 2, binding = 1) uniform sampler uSamp[2];
 layout(set = 1, binding = 0) uniform texture2D uImages[];
 
 struct RuntimeHeaderDecoded
@@ -59,14 +59,7 @@ layout(location = 0) in vec4 vClip;
 layout(std430, push_constant) uniform Registers
 {
     vec4 inverse_view_projection_col2;
-    vec3 color;
-    float environment_intensity;
     vec3 camera_pos;
-    float environment_mipscale;
-    vec3 direction;
-    float cascade_log_bias;
-    vec3 camera_front;
-    vec2 inv_resolution;
 } registers;
 
 bool resolve_material_uv(uint meshlet_index, uint prim_id, uint material_index, vec2 bary,
@@ -124,7 +117,7 @@ void main()
     vec3 pos = clip.xyz / clip.w;
 
     // Very basic reflection setup for testing purposes.
-    vec3 dir = normalize(reflect(pos - registers.camera_pos, N));
+    vec3 dir = normalize(reflect(normalize(pos - registers.camera_pos), N));
 
     // Don't allow any alpha blended materials here.
     rayQueryEXT ray_query;
@@ -133,7 +126,7 @@ void main()
     while (rayQueryProceedEXT(ray_query))
     {
         uint meshlet_index =
-            rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, false) * 8 +
+            rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, false) * MESHLET_PAYLOAD_NUM_CHUNKS +
             rayQueryGetIntersectionGeometryIndexEXT(ray_query, false);
         uint prim_id = rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, false);
 
@@ -150,7 +143,7 @@ void main()
     if (rayQueryGetIntersectionTypeEXT(ray_query, true) != gl_RayQueryCommittedIntersectionNoneEXT)
     {
         uint meshlet_index =
-            rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, true) * 8 +
+            rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, true) * MESHLET_PAYLOAD_NUM_CHUNKS +
             rayQueryGetIntersectionGeometryIndexEXT(ray_query, true);
         uint prim_id = rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, true);
 
@@ -159,7 +152,7 @@ void main()
         uint material_index = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true);
 
         // For testing purposes.
-        FragColor = sample_material(meshlet_index, prim_id, material_index, bary);
+        FragColor = 0.1 * sample_material(meshlet_index, prim_id, material_index, bary);
     }
     else
     {

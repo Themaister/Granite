@@ -132,6 +132,14 @@ public:
 		return nullptr;
 	}
 
+	std::vector<Vulkan::BottomRTASGeometry> get_bottom_acceleration_structure_template(Granite::AssetID id) const
+	{
+		if (id.id < assets.size())
+			if (assets[id.id].asset_class == Granite::AssetClass::Mesh)
+				return assets[id.id].mesh.skinned_geometry;
+		return {};
+	}
+
 	MeshEncoding get_mesh_encoding() const
 	{
 		return mesh_encoding;
@@ -179,6 +187,7 @@ private:
 			QueryPoolHandle rtas_compaction;
 			DrawCall draw;
 			uint64_t base_cost;
+			std::vector<Vulkan::BottomRTASGeometry> skinned_geometry;
 		} mesh;
 		Granite::AssetClass asset_class = Granite::AssetClass::ImageZeroable;
 		bool latchable = false;

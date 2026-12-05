@@ -5,7 +5,6 @@
 #extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
 #include "inc/meshlet_payload_constants.h"
 #include "inc/affine.h"
-#extension GL_KHR_shader_subgroup_basic : require
 
 layout(local_size_x = 32, local_size_y = 8) in;
 
@@ -52,18 +51,8 @@ layout(push_constant, std430) uniform Registers
 void main()
 {
     uint meshlet_index = gl_WorkGroupID.x + registers.wg_offset;
-
-    uint lane_index;
-    if (gl_SubgroupSize == 32)
-    {
-        lane_index = gl_SubgroupInvocationID;
-        meshlet_index = 8 * meshlet_index + gl_SubgroupID;
-    }
-    else
-    {
-        lane_index = gl_LocalInvocationID.x;
-        meshlet_index = 8 * meshlet_index + gl_LocalInvocationID.y;
-    }
+    uint lane_index = gl_LocalInvocationID.x;
+    meshlet_index = 8 * meshlet_index + gl_LocalInvocationID.y;
 
     RuntimeHeaderDecoded header = indirect.data[meshlet_index];
 
@@ -84,6 +73,9 @@ void main()
         if (weights.w != 0.0)
             m += mat_affine_to_transposed(transforms.data[indices.w]) * weights.w;
 
+        // TODO: We may want to apply a global shift to AABB center of the meshlet that is shifted back in TLAS so that
+        // the BLAS is centered around origin, which should promote FP16 node usage.
+
         mat_affine M;
         M.rows[0] = m[0];
         M.rows[1] = m[1];
@@ -91,6 +83,6 @@ void main()
 
         vec3 pos = in_positions.data[header.vertex_offset + lane_index];
         pos = mul(M, pos);
-        out_positions.data[header.vertex_offset + lane_index - registers.base_vertex_offset] = pos;
+        out_positions.data[(header.vertex_offset - registers.base_vertex_offset) + lane_index] = pos;
     }
 }

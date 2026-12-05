@@ -719,6 +719,14 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 	std::vector<VkAccelerationStructureInstanceKHR> instances;
 	Util::DynamicArray<Vulkan::RTASInstance> ptr_instances;
 
+	struct PendingSkinning
+	{
+		size_t index;
+		const decltype(&meshlets->front()) meshlet;
+		Vulkan::BufferHandle vbo;
+	};
+	std::vector<PendingSkinning> pending_skinning;
+
 	for (auto &elem : *meshlets)
 	{
 		auto &mesh = static_cast<MeshAssetRenderable &>(*get_component<RenderableComponent>(elem)->renderable);
@@ -729,14 +737,11 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 
 		bool skinned = (mesh.flags & RENDERABLE_MESH_ASSET_SKINNED_BIT) != 0;
 
-		// TODO. We'll need to do compute skinning to create a new position buffer,
-		// then build a new BLAS via update.
-		if (skinned)
-			continue;
-
 		const Vulkan::RTAS *blas = manager.get_bottom_acceleration_structure(mesh.get_asset_id());
 		if (!blas)
 			continue;
+
+		Vulkan::RTASHandle skinned_blas;
 
 		uint32_t mask = 0x1;
 		if (mesh.get_mesh_draw_pipeline() == DrawPipeline::AlphaBlend)
@@ -745,11 +750,25 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 			mask = 0x2;
 
 		if (skinned)
+		{
 			mask |= 0x8;
+			pending_skinning.push_back({ instances.size(), &elem });
+		}
 
 		VkAccelerationStructureInstanceKHR instance = {};
 		static_assert(sizeof(instance.transform) == sizeof(transform.get_world_transform()), "Invalid mat_affine size");
-		memcpy(&instance.transform, &transform.get_world_transform(), sizeof(mat_affine));
+
+		if (skinned)
+		{
+			// TODO: Consider doing constant offset. For now, the skinning shader will resolve all global transforms.
+			static const VkTransformMatrixKHR identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
+			instance.transform = identity;
+		}
+		else
+		{
+			memcpy(&instance.transform, &transform.get_world_transform(), sizeof(mat_affine));
+		}
+
 		instance.mask = mask;
 		instance.accelerationStructureReference = blas->get_device_address();
 		instance.instanceCustomIndex = range.meshlet.offset;
@@ -761,6 +780,83 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 			instance.flags = VK_GEOMETRY_INSTANCE_FORCE_NO_OPAQUE_BIT_KHR;
 
 		instances.push_back(instance);
+	}
+
+	// RT + Skinning is rather heavy and clunky ... Probably need some may to mask out
+	// which meshes are actually really important to include in the TLAS.
+	// Most likely, we can do some basic distance based culling too.
+
+	if (!pending_skinning.empty())
+	{
+		cmd.set_program("builtin://shaders/meshlet_skinning.comp");
+
+		for (auto &skin : pending_skinning)
+		{
+			auto &elem = *skin.meshlet;
+			auto &mesh = static_cast<MeshAssetRenderable &>(*get_component<RenderableComponent>(elem)->renderable);
+			auto &transform = *get_component<RenderInfoComponent>(elem);
+			auto range = manager.get_mesh_draw_range(mesh.get_asset_id());
+
+			Vulkan::BufferCreateInfo bufinfo = {};
+			bufinfo.size = range.meshlet.count * sizeof(vec3) * Vulkan::Meshlet::MaxElements * Vulkan::Meshlet::ChunkFactor;
+			bufinfo.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+							VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+			bufinfo.domain = Vulkan::BufferDomain::Device;
+			skin.vbo = device->create_buffer(bufinfo);
+
+			struct Push
+			{
+				uint32_t node_offset;
+				uint32_t wg_offset;
+				uint32_t base_vertex_offset;
+			} push = {};
+
+			push.node_offset = transform.get_skin()->transform.offset;
+			push.wg_offset = range.meshlet.offset;
+			push.base_vertex_offset = device->get_resource_manager().get_meshlet_indirect_buffer_cpu()[
+				range.meshlet.offset * Vulkan::Meshlet::ChunkFactor].vertex_offset;
+
+			cmd.set_storage_buffer(0, 0, *skin.vbo);
+			cmd.set_storage_buffer(0, 1, *manager.get_position_buffer());
+			cmd.set_storage_buffer(0, 2, *manager.get_skinning_buffer());
+			cmd.set_storage_buffer(0, 3, *manager.get_indirect_buffer());
+			cmd.set_storage_buffer(0, 4, *transforms);
+
+			cmd.push_constants(&push, 0, sizeof(push));
+			cmd.dispatch(range.meshlet.count, 1, 1);
+		}
+
+		cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		            VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, VK_ACCESS_SHADER_READ_BIT);
+
+		cmd.begin_rtas_batch();
+
+		for (auto &skin : pending_skinning)
+		{
+			auto &elem = *skin.meshlet;
+			auto &mesh = static_cast<MeshAssetRenderable &>(*get_component<RenderableComponent>(elem)->renderable);
+
+			// Need to compute the skinned positions, then create a new derived BLAS.
+			// This is at least quite fast since we have the BVH setup already done.
+			const Vulkan::RTAS *blas = manager.get_bottom_acceleration_structure(mesh.get_asset_id());
+
+			Vulkan::BottomRTASCreateInfo blas_info = {};
+			blas_info.update_source = blas;
+			blas_info.mode = Vulkan::BLASMode::Skinned;
+
+			auto tmpl = manager.get_bottom_acceleration_structure_template(mesh.get_asset_id());
+			for (auto &geom : tmpl)
+				geom.vbo += skin.vbo->get_device_address();
+
+			blas_info.geometries = tmpl.data();
+			blas_info.count = tmpl.size();
+
+			// A skinned BLAS is ephemeral in nature. Can't have too many skinned BLASes live since it will eat up memory.
+			auto skinned_blas = device->create_rtas(blas_info, &cmd, nullptr);
+			instances[skin.index].accelerationStructureReference = skinned_blas->get_device_address();
+		}
+
+		cmd.end_rtas_batch();
 	}
 
 	// TODO: Maybe support a plain linear array too ... ?

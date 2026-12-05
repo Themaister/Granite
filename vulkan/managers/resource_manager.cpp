@@ -777,7 +777,7 @@ void ResourceManager::iterate_process_meshes()
 	if (!device->get_device_features().rtas_features.accelerationStructure)
 		return;
 
-	Util::SmallVector<BottomRTASGeometry> geometries;
+	std::vector<BottomRTASGeometry> geometries;
 
 	if (!pending_blas_builds.empty())
 	{
@@ -825,6 +825,18 @@ void ResourceManager::iterate_process_meshes()
 
 			asset.mesh.rtas = device->create_rtas(blas_info, cmd.get(), &asset.mesh.rtas_compaction);
 			manager->update_cost(id, asset.mesh.base_cost + asset.mesh.rtas->get_backing_size());
+
+			if (asset.mesh.draw.meshlet.style == Meshlet::MeshStyle::Skinned)
+			{
+				asset.mesh.skinned_geometry = geometries;
+				// We'll rewrite the VBO so store offset instead.
+				for (auto &geom : asset.mesh.skinned_geometry)
+					geom.vbo -= vbo->get_device_address();
+			}
+			else
+			{
+				asset.mesh.skinned_geometry.clear();
+			}
 
 			// Once we get back the query for compacted size, we'll build a more optimal BLAS.
 			pending_blas_compactions.push_back(id);

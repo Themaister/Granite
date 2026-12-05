@@ -5098,8 +5098,6 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
 
 	VkAccelerationStructureBuildGeometryInfoKHR geom_info =
 			{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
-	VkAccelerationStructureBuildSizesInfoKHR size_info =
-			{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
 
 	geom_info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 	geom_info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -5138,19 +5136,35 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
 	geom_info.geometryCount = info.count;
 	geom_info.pGeometries = geometries.data();
 
-	table->vkGetAccelerationStructureBuildSizesKHR(
-			device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-			&geom_info, primitive_counts.data(), &size_info);
+	RTASHandle handle;
 
-	auto handle = create_rtas(geom_info.type, size_info.accelerationStructureSize);
-	handle->set_scratch_size(size_info.buildScratchSize, size_info.updateScratchSize);
+	if (info.update_source)
+	{
+		handle = create_rtas(geom_info.type, info.update_source->get_backing_size());
+		handle->set_scratch_size(
+			info.update_source->get_scratch_size(BuildMode::Build),
+			info.update_source->get_scratch_size(BuildMode::Update));
+	}
+	else
+	{
+		VkAccelerationStructureBuildSizesInfoKHR size_info =
+			{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+
+		table->vkGetAccelerationStructureBuildSizesKHR(
+				device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
+				&geom_info, primitive_counts.data(), &size_info);
+
+		handle = create_rtas(geom_info.type, size_info.accelerationStructureSize);
+		handle->set_scratch_size(size_info.buildScratchSize, size_info.updateScratchSize);
+	}
 
 	if (cmd)
 	{
-		cmd->build_rtas(BuildMode::Build, *handle, info);
+		cmd->build_rtas(info.update_source ? BuildMode::Update : BuildMode::Build, *handle, info);
 
 		if (compacted_size)
 		{
+			VK_ASSERT(!info.update_source);
 			auto query = frame().query_pool_rtas.allocate_query(cmd->get_command_buffer());
 			cmd->write_compacted_rtas_size(*handle, *query);
 			*compacted_size = std::move(query);

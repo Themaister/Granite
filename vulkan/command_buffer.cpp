@@ -4320,9 +4320,15 @@ void CommandBuffer::build_rtas(BuildMode mode, const RTAS &rtas, const BottomRTA
 	VK_ASSERT(mode == BuildMode::Build || info.mode == BLASMode::Skinned);
 
 	VK_ASSERT(rtas_batch.ranges.size() == rtas_batch.blas_modes.size());
-	RTASBatch::Range new_range = { rtas.get_rtas(), mode == BuildMode::Update ? rtas.get_rtas() : VK_NULL_HANDLE,
-								   rtas.get_scratch_size(mode),
-	                               rtas_batch.geometries.size(), info.count };
+
+	auto update_src =
+		mode == BuildMode::Update ? (info.update_source ? info.update_source->get_rtas() : rtas.get_rtas()) : VK_NULL_HANDLE;
+
+	RTASBatch::Range new_range = {
+		rtas.get_rtas(), update_src,
+		rtas.get_scratch_size(mode),
+		rtas_batch.geometries.size(), info.count
+	};
 	rtas_batch.ranges.push_back(new_range);
 	rtas_batch.geometries.insert(rtas_batch.geometries.end(), info.geometries, info.geometries + info.count);
 	rtas_batch.build_modes.push_back(mode);

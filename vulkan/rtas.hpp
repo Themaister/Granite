@@ -69,6 +69,7 @@ struct BottomRTASCreateInfo
 	BLASMode mode;
 	const BottomRTASGeometry *geometries;
 	size_t count;
+	RTAS *update_source;
 };
 
 struct RTASInstance

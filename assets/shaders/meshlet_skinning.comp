@@ -43,6 +43,7 @@ layout(set = 0, binding = 4) readonly buffer AffineTransforms
 
 layout(push_constant, std430) uniform Registers
 {
+    vec3 translate;
     uint node_offset;
     uint wg_offset;
     uint base_vertex_offset;
@@ -73,13 +74,16 @@ void main()
         if (weights.w != 0.0)
             m += mat_affine_to_transposed(transforms.data[indices.w]) * weights.w;
 
-        // TODO: We may want to apply a global shift to AABB center of the meshlet that is shifted back in TLAS so that
-        // the BLAS is centered around origin, which should promote FP16 node usage.
-
         mat_affine M;
         M.rows[0] = m[0];
         M.rows[1] = m[1];
         M.rows[2] = m[2];
+
+        // Apply a global shift to AABB center of the meshlet that is shifted back in TLAS so that
+        // the BLAS is centered around origin, which should promote FP16 node usage.
+        M.rows[0].w += registers.translate.x;
+        M.rows[1].w += registers.translate.y;
+        M.rows[2].w += registers.translate.z;
 
         vec3 pos = in_positions.data[header.vertex_offset + lane_index];
         pos = mul(M, pos);

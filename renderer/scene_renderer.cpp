@@ -723,6 +723,7 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 	{
 		size_t index;
 		const decltype(&meshlets->front()) meshlet;
+		vec3 transform_offset;
 		Vulkan::BufferHandle vbo;
 	};
 	std::vector<PendingSkinning> pending_skinning;
@@ -749,23 +750,21 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 		else if (mesh.get_mesh_draw_pipeline() == DrawPipeline::AlphaTest)
 			mask = 0x2;
 
+		VkAccelerationStructureInstanceKHR instance = {};
+
 		if (skinned)
 		{
 			mask |= 0x8;
-			pending_skinning.push_back({ instances.size(), &elem });
-		}
 
-		VkAccelerationStructureInstanceKHR instance = {};
-		static_assert(sizeof(instance.transform) == sizeof(transform.get_world_transform()), "Invalid mat_affine size");
+			vec3 center = transform.get_aabb().get_center();
+			const VkTransformMatrixKHR shifted_origin = {{{1, 0, 0, center.x}, {0, 1, 0, center.y}, {0, 0, 1, center.z}}};
+			instance.transform = shifted_origin;
 
-		if (skinned)
-		{
-			// TODO: Consider doing constant offset. For now, the skinning shader will resolve all global transforms.
-			static const VkTransformMatrixKHR identity = {{{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}}};
-			instance.transform = identity;
+			pending_skinning.push_back({ instances.size(), &elem, -center });
 		}
 		else
 		{
+			static_assert(sizeof(instance.transform) == sizeof(transform.get_world_transform()), "Invalid mat_affine size");
 			memcpy(&instance.transform, &transform.get_world_transform(), sizeof(mat_affine));
 		}
 
@@ -806,11 +805,13 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 
 			struct Push
 			{
+				alignas(16) vec3 translate;
 				uint32_t node_offset;
 				uint32_t wg_offset;
 				uint32_t base_vertex_offset;
 			} push = {};
 
+			push.translate = skin.transform_offset;
 			push.node_offset = transform.get_skin()->transform.offset;
 			push.wg_offset = range.meshlet.offset;
 			push.base_vertex_offset = device->get_resource_manager().get_meshlet_indirect_buffer_cpu()[

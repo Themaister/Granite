@@ -60,6 +60,8 @@ layout(std430, push_constant) uniform Registers
 {
     vec4 inverse_view_projection_col2;
     vec3 camera_pos;
+    vec3 sun_direction;
+    vec3 sun_color;
 } registers;
 
 bool resolve_material_uv(uint meshlet_index, uint prim_id, uint material_index, vec2 bary,
@@ -105,6 +107,31 @@ vec3 sample_material(uint meshlet_index, uint prim_id, uint material_index, vec2
     return textureLod(nonuniformEXT(sampler2D(uImages[tex_index], uSamp[samp_index])), uv, 0.0).rgb;
 }
 
+rayQueryEXT ray_query;
+
+float sample_shadow(vec3 pos)
+{
+    rayQueryInitializeEXT(ray_query, uRTAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipAABBEXT,
+            0x8 | 0x1 | 0x2, pos, 0.001, registers.sun_direction, 10000000.0);
+
+    while (rayQueryProceedEXT(ray_query))
+    {
+        uint meshlet_index =
+        rayQueryGetIntersectionInstanceCustomIndexEXT(ray_query, false) * MESHLET_PAYLOAD_NUM_CHUNKS +
+            rayQueryGetIntersectionGeometryIndexEXT(ray_query, false);
+        uint prim_id = rayQueryGetIntersectionPrimitiveIndexEXT(ray_query, false);
+
+        // We culled out any AABB (and Granite won't use it).
+        vec2 bary = rayQueryGetIntersectionBarycentricsEXT(ray_query, false);
+        uint material_index = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, false);
+
+        if (alpha_test_meshlet(meshlet_index, prim_id, material_index, bary))
+            rayQueryConfirmIntersectionEXT(ray_query);
+    }
+
+    return float(rayQueryGetIntersectionTypeEXT(ray_query, true) == gl_RayQueryCommittedIntersectionNoneEXT);
+}
+
 void main()
 {
     float depth = subpassLoad(Depth).x;
@@ -120,7 +147,6 @@ void main()
     vec3 dir = normalize(reflect(normalize(pos - registers.camera_pos), N));
 
     // Don't allow any alpha blended materials here.
-    rayQueryEXT ray_query;
     rayQueryInitializeEXT(ray_query, uRTAS, gl_RayFlagsSkipAABBEXT, 0x8 | 0x1 | 0x2, pos, 0.001, dir, 10000000.0);
 
     while (rayQueryProceedEXT(ray_query))
@@ -151,8 +177,11 @@ void main()
         vec2 bary = rayQueryGetIntersectionBarycentricsEXT(ray_query, true);
         uint material_index = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(ray_query, true);
 
+        vec3 reflect_pos = pos + dir * rayQueryGetIntersectionTEXT(ray_query, true);
+        vec3 base_color = sample_material(meshlet_index, prim_id, material_index, bary);
+
         // For testing purposes.
-        FragColor = 0.1 * sample_material(meshlet_index, prim_id, material_index, bary);
+        FragColor = 0.1 * registers.sun_color * (0.1 + 0.9 * sample_shadow(reflect_pos)) * base_color;
     }
     else
     {

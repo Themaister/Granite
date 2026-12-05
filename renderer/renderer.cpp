@@ -1029,6 +1029,8 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,
                                          Renderer::RendererOptionFlags flags)
 {
+	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
+
 	cmd.set_quad_state();
 	cmd.set_input_attachments(3, 0);
 	cmd.set_blend_enable(true);
@@ -1220,7 +1222,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 
-	if (const auto *tlas = context.get_scene_transform_parameters()->get_tlas())
+	if (tlas)
 	{
 		// Testing only for now.
 		GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
@@ -1237,10 +1239,14 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		{
 			alignas(16) vec4 inv_view_proj_col2;
 			alignas(16) vec3 camera_pos;
+			alignas(16) vec3 sun_direction;
+			alignas(16) vec3 sun_color;
 		} reflections_push = {};
 
 		reflections_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
 		reflections_push.camera_pos = context.get_render_parameters().camera_position;
+		reflections_push.sun_direction = context.get_lighting_parameters()->directional.direction;
+		reflections_push.sun_color = context.get_lighting_parameters()->directional.color;
 		cmd.push_constants(&reflections_push, 0, sizeof(reflections_push));
 
 		if (indirect && index && position && attribute)

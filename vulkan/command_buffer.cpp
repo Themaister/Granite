@@ -4140,6 +4140,7 @@ void CommandBuffer::build_blas_batch()
 		auto &range = rtas_batch.range_infos[i];
 		geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
 		geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+		geom.flags = input.flags;
 
 		auto &tri = geom.geometry.triangles;
 		tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;

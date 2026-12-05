@@ -124,6 +124,23 @@ static inline VkAccessFlags convert_vk_access_flags2(VkAccessFlags2 access)
 	return VkAccessFlags(access);
 }
 
+static constexpr VkBuildAccelerationStructureFlagsKHR
+blas_mode_to_build_flags(BLASMode mode)
+{
+	constexpr VkBuildAccelerationStructureFlagsKHR static_blas_rtas_flags =
+		VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+		VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR |
+		VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR;
+
+	constexpr VkBuildAccelerationStructureFlagsKHR skinned_blas_rtas_flags =
+			VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR;
+
+	return mode == BLASMode::Static ? static_blas_rtas_flags : skinned_blas_rtas_flags;
+}
+
 enum CommandBufferDirtyBits
 {
 	COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT = 1 << 0,

@@ -4075,27 +4075,14 @@ void CommandBuffer::setup_batch(VkAccelerationStructureTypeKHR rtas_type)
 
 		if (rtas_type == VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
 		{
-			switch (rtas_batch.blas_modes[i])
-			{
-			case BLASMode::Static:
-				geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-				                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
-				break;
-
-			case BLASMode::Skinned:
-				geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
-				                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
-				break;
-			}
-
+			geom_info.flags = blas_mode_to_build_flags(rtas_batch.blas_modes[i]);
 			rtas_batch.range_info_ptrs[i] = rtas_batch.range_infos.data() + rtas_batch.ranges[i].start;
 			geom_info.pGeometries = rtas_batch.geometries_conv.data() + rtas_batch.ranges[i].start;
 			geom_info.geometryCount = rtas_batch.ranges[i].count;
 		}
 		else
 		{
-			geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
-
+			VK_ASSERT(geom_info.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR);
 			rtas_batch.range_info_ptrs[i] = rtas_batch.range_infos.data() + i;
 			geom_info.pGeometries = rtas_batch.geometries_conv.data() + i;
 			geom_info.geometryCount = 1;

@@ -181,7 +181,7 @@ void main()
         vec3 base_color = sample_material(meshlet_index, prim_id, material_index, bary);
 
         // For testing purposes.
-        FragColor = 0.1 * registers.sun_color * (0.1 + 0.9 * sample_shadow(reflect_pos)) * base_color;
+        FragColor = 0.0 * registers.sun_color * (0.1 + 0.9 * sample_shadow(reflect_pos)) * base_color;
     }
     else
     {

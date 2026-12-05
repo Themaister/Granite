@@ -1129,6 +1129,45 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	push.inv_resolution.y = 1.0f / cmd.get_viewport().height;
 	cmd.push_constants(&push, 0, sizeof(push));
 
+	if (tlas)
+	{
+		// Testing only for now. Use basic RT shadows instead of the shadow maps.
+		GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+		cmd.set_rtas(2, 0, *tlas);
+		cmd.set_sampler(2, 1, StockSampler::LinearWrap);
+		cmd.set_sampler(2, 2, StockSampler::LinearClamp);
+
+		auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+		auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+		auto *position = cmd.get_device().get_resource_manager().get_position_buffer();
+		auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
+
+		struct ReflectionsPush
+		{
+			alignas(16) vec4 inv_view_proj_col2;
+			alignas(16) vec3 sun_direction;
+			alignas(16) vec3 sun_color;
+		} shadows_push = {};
+
+		shadows_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
+		shadows_push.sun_direction = context.get_lighting_parameters()->directional.direction;
+		shadows_push.sun_color = context.get_lighting_parameters()->directional.color;
+		cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
+
+		if (indirect && index && position && attribute)
+		{
+			cmd.set_storage_buffer(3, 4, *indirect);
+			cmd.set_storage_buffer(3, 5, *index);
+			cmd.set_storage_buffer(3, 6, *position);
+			cmd.set_storage_buffer(3, 7, *attribute);
+
+			cmd.set_program("builtin://shaders/lights/directional.vert",
+							"builtin://shaders/lights/rt_directional.frag");
+
+			CommandBufferUtil::draw_fullscreen_quad(cmd);
+		}
+	}
+
 	CommandBufferUtil::draw_fullscreen_quad(cmd);
 
 	// Clustered lighting.

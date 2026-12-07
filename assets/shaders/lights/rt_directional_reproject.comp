@@ -1,0 +1,86 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, r16f) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 1) uniform texture2D uNoisyOutput;
+layout(set = 0, binding = 2) uniform sampler2D uHistory;
+layout(set = 0, binding = 3) uniform texture2D uMV;
+
+uvec2 unswizzle64(uint lane)
+{
+    uint x = bitfieldExtract(lane, 0, 1);
+    uint y = bitfieldExtract(lane, 1, 2);
+    x |= bitfieldExtract(lane, 3, 2) << 1;
+    y |= bitfieldExtract(lane, 5, 1) << 2;
+    return uvec2(x, y);
+}
+
+layout(push_constant) uniform Registers
+{
+    vec2 inv_resolution;
+} registers;
+
+shared float shared_shadows[16][17];
+
+void main()
+{
+    uint lane_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
+    uvec2 local_coord = unswizzle64(lane_index);
+    uvec2 global_coord = 8u * gl_WorkGroupID.xy + local_coord;
+
+    // Fetch 16x16 footprint.
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            ivec2 tex_coord = 8 * (ivec2(gl_WorkGroupID.xy) + ivec2(x, y)) + ivec2(local_coord) - 4;
+            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = texelFetch(uNoisyOutput, tex_coord, 0).x;
+        }
+    }
+
+    barrier();
+
+    // Sample in a 5x5 region. If all pixels are either fully in shadow or in light, accept it as-is.
+    // Could expand it to 9x9 region, but we probably want a tiny Hi-Z structure in group-shared for that to accelerate it.
+    float shadow_sum = 0.0;
+
+    for (int y = -2; y <= 2; y++)
+    {
+        for (int x = -2; x <= 2; x++)
+        {
+            float d = shared_shadows[local_coord.y + 4 + y][local_coord.x + 4 + x];
+            // These values can only be 0 or 1.
+            shadow_sum += d;
+        }
+    }
+
+    // Simple variance based history clipping.
+    shadow_sum /= 25.0;
+    // E(x^2) - E(x)^2
+    // E(x^2) == E(x) due to binary test.
+    float variance = shadow_sum - shadow_sum * shadow_sum;
+    float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
+
+    // At maximum variance, fully open the faucet.
+    float min_shadow = shadow_sum - 2.0 * variance;
+    float max_shadow = shadow_sum + 2.0 * variance;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+
+    // Do we need to do like TAA and sample nearest MV?
+    vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(global_coord), 0).xy;
+
+    // TODO: We might want to do some extra rejection heuristics to reject bad input.
+    if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
+    {
+        float hist = textureLod(uHistory, old_coord, 0.0).x;
+        hist = clamp(hist, min_shadow, max_shadow);
+        shadow = mix(hist, shadow, 0.05);
+    }
+
+    imageStore(uOutput, ivec2(global_coord), vec4(shadow));
+}

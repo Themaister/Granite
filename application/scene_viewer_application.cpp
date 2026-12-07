@@ -1039,31 +1039,50 @@ void SceneViewerApplication::add_shadow_pass_fallback(Vulkan::Device &, const st
 void SceneViewerApplication::add_shadow_pass_rt(
 		Device &, const std::string &tag, const std::string &depth, const std::string &mv)
 {
+	AttachmentInfo shadowmap_raw;
+	shadowmap_raw.format = VK_FORMAT_R8_UNORM;
+	shadowmap_raw.size_class = SizeClass::InputRelative;
+	shadowmap_raw.size_relative_name = depth;
+
 	AttachmentInfo shadowmap;
 	shadowmap.format = VK_FORMAT_R16_SFLOAT;
 	shadowmap.size_class = SizeClass::InputRelative;
 	shadowmap.size_relative_name = depth;
 
-	auto &shadowpass = graph.add_pass(tagcat("shadow", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
-	auto &output = shadowpass.add_storage_texture_output(tagcat("shadow", tag), shadowmap);
+	auto &shadowpass_raw = graph.add_pass(tagcat("shadow-raw", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+	auto &output = shadowpass_raw.add_storage_texture_output(tagcat("shadow-raw", tag), shadowmap_raw);
 	output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-	auto &depth_input = shadowpass.add_texture_input(depth);
+	auto &depth_input = shadowpass_raw.add_texture_input(depth);
+
+	shadowpass_raw.set_build_render_pass([&](CommandBuffer &cmd)
+	{
+		auto &out_view = graph.get_physical_texture_resource(output);
+		auto &depth_view = graph.get_physical_texture_resource(depth_input);
+		DeferredLightRenderer::render_directional_shadows_rt(
+			cmd, context, out_view, depth_view);
+	});
+
+	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass_raw,
+	                                                      RenderPassCreator::GEOMETRY_BIT |
+	                                                      RenderPassCreator::MATERIAL_BIT);
+
+	auto &shadowpass = graph.add_pass(tagcat("shadow", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+	auto &reproj_output = shadowpass.add_storage_texture_output(tagcat("shadow", tag), shadowmap);
+	auto &input = shadowpass.add_texture_input(tagcat("shadow-raw", tag));
+	auto &input_hist = shadowpass.add_history_input(tagcat("shadow", tag));
 	auto &mv_input = shadowpass.add_texture_input(mv);
-	auto &output_hist = shadowpass.add_history_input(tagcat("shadow", tag));
 
 	shadowpass.set_build_render_pass([&](CommandBuffer &cmd)
 	{
-		auto &depth_view = graph.get_physical_texture_resource(depth_input);
+		auto &out_view = graph.get_physical_texture_resource(reproj_output);
 		auto &mv_view = graph.get_physical_texture_resource(mv_input);
-		auto &out_view = graph.get_physical_texture_resource(output);
-		auto *out_hist = graph.get_physical_history_texture_resource(output_hist);
-		DeferredLightRenderer::render_directional_shadows_rt(
-			cmd, context, out_view, out_hist, depth_view, mv_view);
-	});
+		auto &inp = graph.get_physical_texture_resource(input);
+		auto *inp_hist = graph.get_physical_history_texture_resource(input_hist);
 
-	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass,
-	                                                      RenderPassCreator::GEOMETRY_BIT |
-	                                                      RenderPassCreator::MATERIAL_BIT);
+		DeferredLightRenderer::reproject_directional_shadows_rt(
+			cmd, context, out_view, inp, inp_hist, mv_view);
+	});
 }
 
 void SceneViewerApplication::add_shadow_pass(Device &, const std::string &tag)

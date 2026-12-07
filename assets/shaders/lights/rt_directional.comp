@@ -51,11 +51,9 @@ layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
 } attrs;
 
 layout(set = 0, binding = 6) uniform texture2D uDepth;
-layout(set = 0, binding = 7, r16f) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 7, r8) writeonly uniform image2D uOutput;
 layout(set = 0, binding = 8) uniform texture2D uOldOutput;
 layout(set = 0, binding = 9) uniform texture2D uMV;
-
-layout(constant_id = 0) const bool HISTORY = false;
 
 layout(std430, push_constant) uniform Registers
 {
@@ -100,25 +98,5 @@ void main()
     else
         shadow = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1000000.0);
 
-    if (HISTORY)
-    {
-        float lane0 = subgroupQuadBroadcast(shadow, 0);
-        float lane1 = subgroupQuadBroadcast(shadow, 1);
-        float lane2 = subgroupQuadBroadcast(shadow, 2);
-        float lane3 = subgroupQuadBroadcast(shadow, 3);
-        // Basic history rejection. If we're fully in shadow or out of shadow, don't feedback.
-        // Should probably expand this region to at least 3x3.
-
-        bool uniform_region = lane0 == lane1 && lane0 == lane2 && lane0 == lane3;
-
-        if (!uniform_region)
-        {
-            vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(global_coord), 0).xy;
-            if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
-                shadow = mix(textureLod(sampler2D(uOldOutput, GLOBAL_SAMPLERS[1]), old_coord, 0.0).x, shadow, 0.02);
-        }
-    }
-
-    // TODO: Denoise this.
     imageStore(uOutput, ivec2(global_coord), vec4(shadow));
 }

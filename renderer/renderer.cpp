@@ -1028,10 +1028,36 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 
 static std::atomic<uint32_t> seed;
 
+void DeferredLightRenderer::reproject_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &,
+		const Vulkan::ImageView &output,
+		const Vulkan::ImageView &input, const Vulkan::ImageView *input_history,
+		const Vulkan::ImageView &mv)
+{
+	cmd.set_program("builtin://shaders/lights/rt_directional_reproject.comp");
+	cmd.set_storage_texture(0, 0, output);
+	cmd.set_texture(0, 1, input);
+	cmd.set_texture(0, 2, input_history ? *input_history : input, StockSampler::LinearClamp);
+	cmd.set_texture(0, 3, mv);
+
+	struct ShadowsPush
+	{
+		alignas(8) vec2 inv_resolution;
+	} shadows_push = {};
+
+	shadows_push.inv_resolution.x = 1.0f / float(output.get_view_width());
+	shadows_push.inv_resolution.y = 1.0f / float(output.get_view_height());
+	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
+
+	cmd.enable_subgroup_size_control(true);
+	cmd.set_subgroup_size_log2(true, 2, 7);
+	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
+	cmd.enable_subgroup_size_control(false);
+}
+
 void DeferredLightRenderer::render_directional_shadows_rt(
-		CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView *output_history,
-		const Vulkan::ImageView &depth, const Vulkan::ImageView &mv)
+		CommandBuffer &cmd, const RenderContext &context, const Vulkan::ImageView &output,
+		const Vulkan::ImageView &depth)
 {
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1066,7 +1092,7 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 	cmd.set_sampler(0, 1, StockSampler::LinearWrap);
 	cmd.set_sampler(0, 2, StockSampler::LinearClamp);
 
-	struct ReflectionsPush
+	struct ShadowsPush
 	{
 		mat4 inv_view_projection;
 		alignas(16) vec3 sun_direction;
@@ -1089,15 +1115,10 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 	cmd.set_storage_buffer(0, 5, *attribute);
 	cmd.set_texture(0, 6, depth);
 	cmd.set_storage_texture(0, 7, output);
-	cmd.set_texture(0, 8, output_history ? *output_history : depth);
-	cmd.set_texture(0, 9, mv);
 
 	cmd.enable_subgroup_size_control(true);
 	cmd.set_subgroup_size_log2(true, 2, 7);
-	cmd.set_specialization_constant_mask(1);
-	cmd.set_specialization_constant(0, output_history != nullptr);
 	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
-	cmd.set_specialization_constant_mask(0);
 	cmd.enable_subgroup_size_control(false);
 }
 

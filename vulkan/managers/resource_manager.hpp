@@ -145,6 +145,11 @@ public:
 		return mesh_encoding;
 	}
 
+	bool get_ray_tracing() const
+	{
+		return ray_tracing;
+	}
+
 	const Buffer *get_index_buffer() const;
 	const Buffer *get_position_buffer() const;
 	const Buffer *get_attribute_buffer() const;
@@ -229,6 +234,7 @@ private:
 	Util::DynamicArray<Meshlet::RuntimeHeaderDecoded> meshlet_headers_cpu;
 
 	MeshEncoding mesh_encoding = MeshEncoding::Classic;
+	bool ray_tracing = false;
 
 	bool allocate_asset_mesh(Granite::AssetID id, const Meshlet::MeshView &view);
 

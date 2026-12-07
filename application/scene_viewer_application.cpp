@@ -264,6 +264,9 @@ SceneViewerApplication::SceneViewerApplication(const std::string &path, const st
 {
 	GRANITE_ASSET_MANAGER()->enable_mesh_assets();
 
+	// TODO: Make it a config?
+	GRANITE_ASSET_MANAGER()->enable_ray_tracing();
+
 	renderer_suite.set_default_renderers();
 	if (!renderer_suite.load_variant_cache("assets://renderer_suite_variants.json"))
 		renderer_suite.load_variant_cache("cache://renderer_suite_variants.json");

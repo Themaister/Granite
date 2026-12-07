@@ -134,7 +134,10 @@ public:
 	// the mesh asset pool on device creation.
 	// FIXME: Could be made more flexible if need be.
 	void enable_mesh_assets();
+	void enable_ray_tracing();
+
 	bool get_wants_mesh_assets() const;
+	bool get_wants_ray_tracing() const;
 
 private:
 	struct AssetInfo : Util::IntrusiveHashMapEnabled<AssetInfo>
@@ -180,5 +183,6 @@ private:
 	void update_lru_locked_assets();
 
 	bool wants_mesh_assets = false;
+	bool wants_ray_tracing = false;
 };
 }

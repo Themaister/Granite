@@ -4173,48 +4173,12 @@ void CommandBuffer::build_tlas_batch()
 	// We have array-of-pointer situation since we don't guarantee linear addressing of instances.
 	// Ensure that all instances are backed by device addresses.
 
-	VkDeviceSize required_scratch_storage = 0;
-	for (auto &instance : rtas_batch.instances)
-	{
-		if (instance.bda == 0)
-		{
-			VK_ASSERT(instance.instance);
-			required_scratch_storage += sizeof(*instance.instance);
-		}
-	}
-
-	required_scratch_storage += rtas_batch.instances.size() * sizeof(VkDeviceAddress);
-	required_scratch_storage = std::max<VkDeviceSize>(required_scratch_storage, 64);
-
-	// Could add scratch for this, but we shouldn't be building more than one TLAS per frame or something ...
 	BufferCreateInfo scratch_info = {};
-	scratch_info.size = required_scratch_storage;
+	scratch_info.size = rtas_batch.instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
 	scratch_info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
 	scratch_info.domain = BufferDomain::LinkedDeviceHost;
-	auto instance_storage_scratch = device->create_buffer(scratch_info);
+	auto instance_storage_scratch = device->create_buffer(scratch_info, rtas_batch.instances.data());
 	VkDeviceAddress va = instance_storage_scratch->get_device_address();
-
-	auto *upload_instances = static_cast<VkAccelerationStructureInstanceKHR *>(
-			device->map_host_buffer(*instance_storage_scratch, MEMORY_ACCESS_WRITE_BIT));
-
-	for (auto &instance : rtas_batch.instances)
-	{
-		if (instance.bda == 0)
-		{
-			*upload_instances++ = *instance.instance;
-			instance.bda = va;
-			va += sizeof(*instance.instance);
-		}
-	}
-
-	auto *addrs = reinterpret_cast<VkDeviceAddress *>(upload_instances);
-	for (auto &instance : rtas_batch.instances)
-	{
-		VK_ASSERT(instance.bda);
-		*addrs++ = instance.bda;
-	}
-
-	device->unmap_host_buffer(*instance_storage_scratch, MEMORY_ACCESS_WRITE_BIT);
 
 	for (size_t i = 0, n = rtas_batch.ranges.size(); i < n; i++)
 	{
@@ -4225,8 +4189,7 @@ void CommandBuffer::build_tlas_batch()
 
 		auto &inst = geom.geometry.instances;
 		inst.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-		inst.arrayOfPointers = VK_TRUE;
-		inst.data.deviceAddress = va + rtas_batch.ranges[i].start * sizeof(VkDeviceAddress);
+		inst.data.deviceAddress = va + rtas_batch.ranges[i].start * sizeof(VkAccelerationStructureInstanceKHR);
 
 		// Rest is 0.
 		range.primitiveCount = rtas_batch.ranges[i].count;

@@ -717,7 +717,6 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 	auto &manager = device->get_resource_manager();
 
 	std::vector<VkAccelerationStructureInstanceKHR> instances;
-	Util::DynamicArray<Vulkan::RTASInstance> ptr_instances;
 
 	struct PendingSkinning
 	{
@@ -860,14 +859,9 @@ Vulkan::RTASHandle SceneTransformManager::build_tlas(Vulkan::CommandBuffer &cmd)
 		cmd.end_rtas_batch();
 	}
 
-	// TODO: Maybe support a plain linear array too ... ?
-	ptr_instances.reserve(instances.size());
-	for (size_t i = 0, n = instances.size(); i < n; i++)
-		ptr_instances[i] = { &instances[i], 0 };
-
 	Vulkan::TopRTASCreateInfo tlas_info = {};
 	tlas_info.count = instances.size();
-	tlas_info.instances = ptr_instances.data();
+	tlas_info.instances = instances.data();
 
 	cmd.begin_rtas_batch();
 	auto new_tlas = cmd.get_device().create_rtas(tlas_info, &cmd);

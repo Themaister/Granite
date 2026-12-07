@@ -1049,7 +1049,7 @@ private:
 		Util::SmallVector<const VkAccelerationStructureBuildRangeInfoKHR *, 4> range_info_ptrs;
 
 		Util::SmallVector<BottomRTASGeometry, 4> geometries; // BLAS
-		Util::SmallVector<RTASInstance, 4> instances; // TLAS
+		Util::SmallVector<VkAccelerationStructureInstanceKHR, 4> instances;
 		Util::SmallVector<Range, 4> ranges;
 		Util::SmallVector<BuildMode, 4> build_modes;
 		Util::SmallVector<BLASMode, 4> blas_modes;

@@ -1287,7 +1287,8 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 
-#if 0
+#if 1
+	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	if (tlas)
 	{
 		// Testing only for now.

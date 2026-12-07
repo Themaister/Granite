@@ -72,16 +72,9 @@ struct BottomRTASCreateInfo
 	const RTAS *update_source;
 };
 
-struct RTASInstance
-{
-	// One of the two.
-	const VkAccelerationStructureInstanceKHR *instance;
-	VkDeviceAddress bda;
-};
-
 struct TopRTASCreateInfo
 {
-	const RTASInstance *instances;
+	const VkAccelerationStructureInstanceKHR *instances;
 	size_t count;
 };
 

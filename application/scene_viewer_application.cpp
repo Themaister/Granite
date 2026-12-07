@@ -1036,7 +1036,7 @@ void SceneViewerApplication::add_shadow_pass_fallback(Vulkan::Device &, const st
 	                                                      RenderPassCreator::MATERIAL_BIT);
 }
 
-void SceneViewerApplication::add_shadow_pass_rt(Device &device, const std::string &tag, const std::string &depth)
+void SceneViewerApplication::add_shadow_pass_rt(Device &, const std::string &tag, const std::string &depth)
 {
 	AttachmentInfo shadowmap;
 	shadowmap.format = VK_FORMAT_R8_UNORM;

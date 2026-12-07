@@ -1056,8 +1056,8 @@ void SceneViewerApplication::add_shadow_pass_rt(Device &, const std::string &tag
 	});
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass,
-													  RenderPassCreator::GEOMETRY_BIT |
-													  RenderPassCreator::MATERIAL_BIT);
+	                                                      RenderPassCreator::GEOMETRY_BIT |
+	                                                      RenderPassCreator::MATERIAL_BIT);
 }
 
 void SceneViewerApplication::add_shadow_pass(Device &, const std::string &tag)

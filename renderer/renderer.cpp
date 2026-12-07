@@ -1082,7 +1082,7 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 	cmd.set_texture(0, 6, depth);
 	cmd.set_storage_texture(0, 7, output);
 
-	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_depth() + 7) / 8, 1);
+	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
 }
 
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,

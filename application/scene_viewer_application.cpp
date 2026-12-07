@@ -1054,6 +1054,10 @@ void SceneViewerApplication::add_shadow_pass_rt(Device &, const std::string &tag
 		auto &out_view = graph.get_physical_texture_resource(output);
 		DeferredLightRenderer::render_directional_shadows_rt(cmd, context, out_view, depth_view);
 	});
+
+	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass,
+													  RenderPassCreator::GEOMETRY_BIT |
+													  RenderPassCreator::MATERIAL_BIT);
 }
 
 void SceneViewerApplication::add_shadow_pass(Device &, const std::string &tag)

@@ -58,8 +58,7 @@ void main()
 
     vec3 sun_color = registers.color;
 #if defined(SHADOWS) && defined(SHADOWS_PRECOMPUTED)
-    //sun_color *= texelFetch(uShadowmap, ivec2(gl_FragCoord.xy), 0).x;
-    sun_color *= 0.0;
+    sun_color *= texelFetch(uShadowmap, ivec2(gl_FragCoord.xy), 0).x;
 #endif
 
     FragColor = compute_lighting(

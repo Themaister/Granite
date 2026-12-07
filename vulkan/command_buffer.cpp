@@ -4173,12 +4173,18 @@ void CommandBuffer::build_tlas_batch()
 	// We have array-of-pointer situation since we don't guarantee linear addressing of instances.
 	// Ensure that all instances are backed by device addresses.
 
-	BufferCreateInfo scratch_info = {};
-	scratch_info.size = rtas_batch.instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
-	scratch_info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-	scratch_info.domain = BufferDomain::LinkedDeviceHost;
-	auto instance_storage_scratch = device->create_buffer(scratch_info, rtas_batch.instances.data());
-	VkDeviceAddress va = instance_storage_scratch->get_device_address();
+	BufferHandle instance_storage_scratch;
+	VkDeviceAddress va = 0;
+
+	if (!rtas_batch.instances.empty())
+	{
+		BufferCreateInfo scratch_info = {};
+		scratch_info.size = rtas_batch.instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
+		scratch_info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+		scratch_info.domain = BufferDomain::LinkedDeviceHost;
+		instance_storage_scratch = device->create_buffer(scratch_info, rtas_batch.instances.data());
+		va = instance_storage_scratch->get_device_address();
+	}
 
 	for (size_t i = 0, n = rtas_batch.ranges.size(); i < n; i++)
 	{

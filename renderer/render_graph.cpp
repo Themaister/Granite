@@ -3841,7 +3841,10 @@ Vulkan::CommandBufferHandle RenderPassExternalLockInterface::acquire_internal(
 	if (required_foreign_queue_access)
 	{
 		for (auto &sem : release_semaphores)
+		{
+			VK_ASSERT(sem);
 			device.add_wait_semaphore(queue_type, std::move(sem), stages, false);
+		}
 	}
 	release_semaphores.clear();
 
@@ -3880,6 +3883,9 @@ Vulkan::Semaphore RenderPassExternalLockInterface::external_acquire_semaphore(Vu
 void RenderPassExternalLockInterface::external_release_semaphore(Vulkan::Semaphore semaphore)
 {
 	std::lock_guard<std::mutex> holder{lock};
+	for (auto &sem : release_semaphores)
+		if (sem.get() == semaphore.get())
+			return;
 	release_semaphores.push_back(std::move(semaphore));
 }
 

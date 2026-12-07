@@ -95,8 +95,15 @@ vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint fr
     vec3 right = cone_width * normalize(cross(dir, up));
     up = cross(right, dir);
 
+    // Do we need to consider importance sampling here?
+    vec2 r = random2(coord, frame_seed);
+    float radius = sqrt(r.x);
+    float theta = r.y * 3.1415628 * 2.0;
+    float c = cos(theta) * radius;
+    float s = sin(theta) * radius;
+
     mat3 m = mat3(dir, right, up);
-    return m * vec3(1, random2(coord, frame_seed) * 2.0 - 1.0);
+    return m * vec3(1, c, s);
 }
 
 #endif

@@ -90,7 +90,8 @@ void main()
     // Reconstruct positions.
     vec3 pos = clip.xyz / clip.w;
 
-    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.01, pos, registers.seed);
+    // 0.005 is approximately the radius of sun divided by distance to sun afaik.
+    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.005, pos, registers.seed);
 
     float shadow;
     if (depth == 0.0)

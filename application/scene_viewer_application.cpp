@@ -1036,7 +1036,8 @@ void SceneViewerApplication::add_shadow_pass_fallback(Vulkan::Device &, const st
 	                                                      RenderPassCreator::MATERIAL_BIT);
 }
 
-void SceneViewerApplication::add_shadow_pass_rt(Device &, const std::string &tag, const std::string &depth)
+void SceneViewerApplication::add_shadow_pass_rt(
+		Device &, const std::string &tag, const std::string &depth, const std::string &mv)
 {
 	AttachmentInfo shadowmap;
 	shadowmap.format = VK_FORMAT_R8_UNORM;
@@ -1046,13 +1047,15 @@ void SceneViewerApplication::add_shadow_pass_rt(Device &, const std::string &tag
 	auto &shadowpass = graph.add_pass(tagcat("shadow", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
 	auto &output = shadowpass.add_storage_texture_output(tagcat("shadow", tag), shadowmap);
 	output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
-	auto &input = shadowpass.add_texture_input(depth);
+	auto &depth_input = shadowpass.add_texture_input(depth);
+	auto &mv_input = shadowpass.add_texture_input(mv);
 
 	shadowpass.set_build_render_pass([&](CommandBuffer &cmd)
 	{
-		auto &depth_view = graph.get_physical_texture_resource(input);
+		auto &depth_view = graph.get_physical_texture_resource(depth_input);
+		auto &mv_view = graph.get_physical_texture_resource(mv_input);
 		auto &out_view = graph.get_physical_texture_resource(output);
-		DeferredLightRenderer::render_directional_shadows_rt(cmd, context, out_view, depth_view);
+		DeferredLightRenderer::render_directional_shadows_rt(cmd, context, out_view, depth_view, mv_view);
 	});
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass,
@@ -1224,7 +1227,7 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 	{
 		if (swap.get_device().get_resource_manager().get_ray_tracing())
 		{
-			add_shadow_pass_rt(swap.get_device(), "main", "depth-transient-main");
+			add_shadow_pass_rt(swap.get_device(), "main", "depth-transient-main", "mv-main");
 		}
 		else
 		{
@@ -1248,9 +1251,11 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 	if (config.postaa_type == PostAAType::TAA_Low ||
 	    config.postaa_type == PostAAType::TAA_Medium ||
 	    config.postaa_type == PostAAType::TAA_High ||
-	    config.postaa_type == PostAAType::TAA_FSR2)
+	    config.postaa_type == PostAAType::TAA_FSR2 ||
+	    swap.get_device().get_resource_manager().get_ray_tracing())
 	{
-		add_mv_pass("main", "depth-main", config.postaa_type == PostAAType::TAA_FSR2);
+		add_mv_pass("main", "depth-transient-main", config.postaa_type == PostAAType::TAA_FSR2 ||
+		                                            swap.get_device().get_resource_manager().get_ray_tracing());
 	}
 
 	culling_passes_info.contexts = &context;

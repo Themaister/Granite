@@ -1028,7 +1028,8 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 
 void DeferredLightRenderer::render_directional_shadows_rt(
 		CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &depth)
+		const Vulkan::ImageView &output, const Vulkan::ImageView &depth,
+		const Vulkan::ImageView &mv)
 {
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();

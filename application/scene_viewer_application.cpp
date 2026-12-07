@@ -1040,7 +1040,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 		Device &, const std::string &tag, const std::string &depth, const std::string &mv)
 {
 	AttachmentInfo shadowmap;
-	shadowmap.format = VK_FORMAT_R8_UNORM;
+	shadowmap.format = VK_FORMAT_R16_SFLOAT;
 	shadowmap.size_class = SizeClass::InputRelative;
 	shadowmap.size_relative_name = depth;
 
@@ -1049,13 +1049,16 @@ void SceneViewerApplication::add_shadow_pass_rt(
 	output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 	auto &depth_input = shadowpass.add_texture_input(depth);
 	auto &mv_input = shadowpass.add_texture_input(mv);
+	auto &output_hist = shadowpass.add_history_input(tagcat("shadow", tag));
 
 	shadowpass.set_build_render_pass([&](CommandBuffer &cmd)
 	{
 		auto &depth_view = graph.get_physical_texture_resource(depth_input);
 		auto &mv_view = graph.get_physical_texture_resource(mv_input);
 		auto &out_view = graph.get_physical_texture_resource(output);
-		DeferredLightRenderer::render_directional_shadows_rt(cmd, context, out_view, depth_view, mv_view);
+		auto *out_hist = graph.get_physical_history_texture_resource(output_hist);
+		DeferredLightRenderer::render_directional_shadows_rt(
+			cmd, context, out_view, out_hist, depth_view, mv_view);
 	});
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, shadowpass,

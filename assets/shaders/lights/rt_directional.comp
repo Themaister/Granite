@@ -49,13 +49,19 @@ layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
 } attrs;
 
 layout(set = 0, binding = 6) uniform texture2D uDepth;
-layout(set = 0, binding = 7, r8) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 7, r16f) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 8) uniform texture2D uOldOutput;
+layout(set = 0, binding = 9) uniform texture2D uMV;
+
+layout(constant_id = 0) const bool HISTORY = false;
 
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
     vec3 sun_direction;
+    vec2 resolution;
     vec2 inv_resolution;
+    uint seed;
 } registers;
 
 rayQueryEXT GLOBAL_RAY_QUERY;
@@ -64,19 +70,28 @@ rayQueryEXT GLOBAL_RAY_QUERY;
 void main()
 {
     float depth = texelFetch(uDepth, ivec2(gl_GlobalInvocationID.xy), 0).x;
-    vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution;
-    vec4 clip = vec4(2.0 * uv - 1.0, depth, 1.0);
+    vec2 uv = vec2(gl_GlobalInvocationID.xy) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
     clip = registers.inv_view_projection * clip;
     // Reconstruct positions.
     vec3 pos = clip.xyz / clip.w;
 
-    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.01, pos);
+    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.01, pos, registers.seed);
 
     float shadow;
     if (depth == 0.0)
         shadow = 0.0;
     else
         shadow = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1000000.0);
+
+    if (HISTORY)
+    {
+        vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(gl_GlobalInvocationID.xy), 0).xy;
+
+        if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
+            shadow = mix(textureLod(sampler2D(uOldOutput, GLOBAL_SAMPLERS[1]), old_coord, 0.0).x, shadow, 0.02);
+    }
 
     // TODO: Denoise this.
     imageStore(uOutput, ivec2(gl_GlobalInvocationID.xy), vec4(shadow));

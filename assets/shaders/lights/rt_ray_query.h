@@ -73,13 +73,14 @@ vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_i
 }
 
 // Random value in [0, 1] range.
-vec2 random2(vec3 coord)
+vec2 random2(vec3 coord, uint frame_seed)
 {
     // From: https://www.shadertoy.com/view/XlXcW4 with slight modifications.
     const uint NOISE_PRIME = 1103515245u;
 
     // We might want to snap to grid here somehow.
     uvec3 seed = floatBitsToUint(coord);
+    seed.x ^= frame_seed * NOISE_PRIME;
 
     seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
     seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
@@ -88,14 +89,14 @@ vec2 random2(vec3 coord)
 }
 
 // Slight perturbation, used for soft sun shadows since the sun is not an infinitely small point.
-vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord)
+vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint frame_seed)
 {
     vec3 up = dir.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = cone_width * normalize(cross(dir, up));
     up = cross(right, dir);
 
     mat3 m = mat3(dir, right, up);
-    return m * vec3(1, random2(coord) * 2.0 - 1.0);
+    return m * vec3(1, random2(coord, frame_seed) * 2.0 - 1.0);
 }
 
 #endif

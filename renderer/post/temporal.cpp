@@ -124,10 +124,12 @@ void TemporalJitter::init(Type type_, vec2 backbuffer_resolution)
 		break;
 
 	default:
-		jitter_count = 1;
+		// Needed so we can compute MVs without TAA.
+		jitter_count = 2;
 		phase = 0;
 		jitter_table.resize(jitter_count);
 		jitter_table[0] = mat4(1.0f);
+		jitter_table[1] = mat4(1.0f);
 		break;
 	}
 

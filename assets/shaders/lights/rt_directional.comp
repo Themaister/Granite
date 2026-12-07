@@ -6,11 +6,13 @@
 #extension GL_EXT_ray_query : require
 #extension GL_EXT_ray_flags_primitive_culling : require
 #extension GL_EXT_samplerless_texture_functions : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_quad : require
 
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
 
-layout(local_size_x = 8, local_size_y = 8) in;
+layout(local_size_x = 64) in;
 
 // This is only a test shader. The lighting model is obviously completely busted.
 
@@ -67,10 +69,23 @@ layout(std430, push_constant) uniform Registers
 rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
 
+uvec2 unswizzle64(uint lane)
+{
+    uint x = bitfieldExtract(lane, 0, 1);
+    uint y = bitfieldExtract(lane, 1, 2);
+    x |= bitfieldExtract(lane, 3, 2) << 1;
+    y |= bitfieldExtract(lane, 5, 1) << 2;
+    return uvec2(x, y);
+}
+
 void main()
 {
-    float depth = texelFetch(uDepth, ivec2(gl_GlobalInvocationID.xy), 0).x;
-    vec2 uv = vec2(gl_GlobalInvocationID.xy) + 0.5;
+    uint lane_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
+    uvec2 local_coord = unswizzle64(lane_index);
+    uvec2 global_coord = 8u * gl_WorkGroupID.xy + local_coord;
+
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+    vec2 uv = vec2(global_coord) + 0.5;
     vec2 normalized_uv = uv * registers.inv_resolution;
     vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
     clip = registers.inv_view_projection * clip;
@@ -87,12 +102,23 @@ void main()
 
     if (HISTORY)
     {
-        vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(gl_GlobalInvocationID.xy), 0).xy;
+        float lane0 = subgroupQuadBroadcast(shadow, 0);
+        float lane1 = subgroupQuadBroadcast(shadow, 1);
+        float lane2 = subgroupQuadBroadcast(shadow, 2);
+        float lane3 = subgroupQuadBroadcast(shadow, 3);
+        // Basic history rejection. If we're fully in shadow or out of shadow, don't feedback.
+        // Should probably expand this region to at least 3x3.
 
-        if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
-            shadow = mix(textureLod(sampler2D(uOldOutput, GLOBAL_SAMPLERS[1]), old_coord, 0.0).x, shadow, 0.02);
+        bool uniform_region = lane0 == lane1 && lane0 == lane2 && lane0 == lane3;
+
+        if (!uniform_region)
+        {
+            vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(global_coord), 0).xy;
+            if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
+                shadow = mix(textureLod(sampler2D(uOldOutput, GLOBAL_SAMPLERS[1]), old_coord, 0.0).x, shadow, 0.02);
+        }
     }
 
     // TODO: Denoise this.
-    imageStore(uOutput, ivec2(gl_GlobalInvocationID.xy), vec4(shadow));
+    imageStore(uOutput, ivec2(global_coord), vec4(shadow));
 }

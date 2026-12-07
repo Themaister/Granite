@@ -1092,10 +1092,13 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 	cmd.set_texture(0, 8, output_history ? *output_history : depth);
 	cmd.set_texture(0, 9, mv);
 
+	cmd.enable_subgroup_size_control(true);
+	cmd.set_subgroup_size_log2(true, 2, 7);
 	cmd.set_specialization_constant_mask(1);
 	cmd.set_specialization_constant(0, output_history != nullptr);
 	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
 	cmd.set_specialization_constant_mask(0);
+	cmd.enable_subgroup_size_control(false);
 }
 
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,

@@ -1036,6 +1036,26 @@ void SceneViewerApplication::add_shadow_pass_fallback(Vulkan::Device &, const st
 	                                                      RenderPassCreator::MATERIAL_BIT);
 }
 
+void SceneViewerApplication::add_shadow_pass_rt(Device &device, const std::string &tag, const std::string &depth)
+{
+	AttachmentInfo shadowmap;
+	shadowmap.format = VK_FORMAT_R8_UNORM;
+	shadowmap.size_class = SizeClass::InputRelative;
+	shadowmap.size_relative_name = depth;
+
+	auto &shadowpass = graph.add_pass(tagcat("shadow", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+	auto &output = shadowpass.add_storage_texture_output(tagcat("shadow", tag), shadowmap);
+	output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+	auto &input = shadowpass.add_texture_input(depth);
+
+	shadowpass.set_build_render_pass([&](CommandBuffer &cmd)
+	{
+		auto &depth_view = graph.get_physical_texture_resource(input);
+		auto &out_view = graph.get_physical_texture_resource(output);
+		DeferredLightRenderer::render_directional_shadows_rt(cmd, context, out_view, depth_view);
+	});
+}
+
 void SceneViewerApplication::add_shadow_pass(Device &, const std::string &tag)
 {
 	AttachmentInfo shadowmap;
@@ -1198,8 +1218,15 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 
 	if (config.directional_light_shadows)
 	{
-		add_shadow_pass(swap.get_device(), "main");
-		add_shadow_pass_fallback(swap.get_device(), "fallback");
+		if (swap.get_device().get_resource_manager().get_ray_tracing())
+		{
+			add_shadow_pass_rt(swap.get_device(), "main", "depth-transient-main");
+		}
+		else
+		{
+			add_shadow_pass(swap.get_device(), "main");
+			add_shadow_pass_fallback(swap.get_device(), "fallback");
+		}
 	}
 
 	add_main_pass(swap.get_device(), "main");

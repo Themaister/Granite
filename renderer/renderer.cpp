@@ -1026,11 +1026,68 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 	dump_debug_coords(debug.positions, aabb);
 }
 
+void DeferredLightRenderer::render_directional_shadows_rt(
+		CommandBuffer &cmd, const RenderContext &context,
+		const Vulkan::ImageView &output, const Vulkan::ImageView &depth)
+{
+	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
+	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+	auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+	auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
+
+	if (!tlas || !indirect || !index || !attribute)
+	{
+		cmd.image_barrier(output.get_image(), VK_IMAGE_LAYOUT_UNDEFINED,
+		                  output.get_image().get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
+		                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+		                  VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+
+		VkClearValue value = {};
+		value.color.float32[0] = 1.0f;
+		cmd.clear_image(output.get_image(), value);
+
+		cmd.image_barrier(output.get_image(),
+		                  output.get_image().get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
+		                  VK_IMAGE_LAYOUT_GENERAL,
+		                  VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
+
+		return;
+	}
+
+	cmd.set_program("builtin://shaders/lights/rt_directional.comp");
+
+	// Testing only for now. Use basic RT shadows instead of the shadow maps.
+	GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+	cmd.set_rtas(0, 0, *tlas);
+	cmd.set_sampler(0, 1, StockSampler::LinearWrap);
+	cmd.set_sampler(0, 2, StockSampler::LinearClamp);
+
+	struct ReflectionsPush
+	{
+		mat4 inv_view_projection;
+		alignas(16) vec3 sun_direction;
+		alignas(8) vec2 inv_resolution;
+	} shadows_push = {};
+
+	shadows_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+	shadows_push.sun_direction = context.get_lighting_parameters()->directional.direction;
+	shadows_push.inv_resolution.x = 1.0f / float(output.get_view_width());
+	shadows_push.inv_resolution.y = 1.0f / float(output.get_view_height());
+	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
+
+	cmd.set_storage_buffer(0, 3, *indirect);
+	cmd.set_storage_buffer(0, 4, *index);
+	cmd.set_storage_buffer(0, 5, *attribute);
+	cmd.set_texture(0, 6, depth);
+	cmd.set_storage_texture(0, 7, output);
+
+	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_depth() + 7) / 8, 1);
+}
+
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,
                                          Renderer::RendererOptionFlags flags)
 {
-	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
-
 	cmd.set_quad_state();
 	cmd.set_input_attachments(3, 0);
 	cmd.set_blend_enable(true);
@@ -1064,10 +1121,18 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	if (light.shadows)
 	{
 		defines.emplace_back("SHADOWS", 1);
-		if (!format_has_depth_or_stencil_aspect(light.shadows->get_format()))
-			defines.emplace_back("DIRECTIONAL_SHADOW_VSM", 1);
-		else if (flags & Renderer::SHADOW_PCF_KERNEL_WIDE_BIT)
-			defines.emplace_back("SHADOW_MAP_PCF_KERNEL_WIDE", 1);
+
+		if (light.shadows->get_format() == VK_FORMAT_R8_UNORM)
+		{
+			defines.emplace_back("SHADOWS_PRECOMPUTED", 1);
+		}
+		else
+		{
+			if (!format_has_depth_or_stencil_aspect(light.shadows->get_format()))
+				defines.emplace_back("DIRECTIONAL_SHADOW_VSM", 1);
+			else if (flags & Renderer::SHADOW_PCF_KERNEL_WIDE_BIT)
+				defines.emplace_back("SHADOW_MAP_PCF_KERNEL_WIDE", 1);
+		}
 	}
 
 	bool cluster_volumetric_diffuse = light.cluster && light.cluster->clusterer_has_volumetric_diffuse();
@@ -1128,45 +1193,6 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	push.inv_resolution.x = 1.0f / cmd.get_viewport().width;
 	push.inv_resolution.y = 1.0f / cmd.get_viewport().height;
 	cmd.push_constants(&push, 0, sizeof(push));
-
-	if (tlas)
-	{
-		// Testing only for now. Use basic RT shadows instead of the shadow maps.
-		GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
-		cmd.set_rtas(2, 0, *tlas);
-		cmd.set_sampler(2, 1, StockSampler::LinearWrap);
-		cmd.set_sampler(2, 2, StockSampler::LinearClamp);
-
-		auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
-		auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
-		auto *position = cmd.get_device().get_resource_manager().get_position_buffer();
-		auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
-
-		struct ReflectionsPush
-		{
-			alignas(16) vec4 inv_view_proj_col2;
-			alignas(16) vec3 sun_direction;
-			alignas(16) vec3 sun_color;
-		} shadows_push = {};
-
-		shadows_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
-		shadows_push.sun_direction = context.get_lighting_parameters()->directional.direction;
-		shadows_push.sun_color = context.get_lighting_parameters()->directional.color;
-		cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
-
-		if (indirect && index && position && attribute)
-		{
-			cmd.set_storage_buffer(3, 4, *indirect);
-			cmd.set_storage_buffer(3, 5, *index);
-			cmd.set_storage_buffer(3, 6, *position);
-			cmd.set_storage_buffer(3, 7, *attribute);
-
-			cmd.set_program("builtin://shaders/lights/directional.vert",
-							"builtin://shaders/lights/rt_directional.frag");
-
-			CommandBufferUtil::draw_fullscreen_quad(cmd);
-		}
-	}
 
 	CommandBufferUtil::draw_fullscreen_quad(cmd);
 
@@ -1261,6 +1287,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 
+#if 0
 	if (tlas)
 	{
 		// Testing only for now.
@@ -1301,6 +1328,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 			CommandBufferUtil::draw_fullscreen_quad(cmd);
 		}
 	}
+#endif
 }
 
 void ShaderSuiteResolver::init_shader_suite(Device &device, ShaderSuite &suite,

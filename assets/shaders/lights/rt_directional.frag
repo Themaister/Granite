@@ -82,5 +82,5 @@ void main()
 
     float ndotl = clamp(dot(N, registers.sun_direction), 0.0, 1.0);
     vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.01, pos);
-    FragColor = 0.1 * ndotl * registers.sun_color * base_color * (0.1 + 0.9 * ray_query_sample_shadow(pos, sampled_dir, 1000000.0));
+    FragColor = 0.1 * ndotl * registers.sun_color * base_color * (0.1 + 0.9 * ray_query_sample_shadow(pos, sampled_dir, 0.0, 1000000.0));
 }

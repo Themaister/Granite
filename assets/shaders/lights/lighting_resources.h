@@ -11,8 +11,9 @@ layout(set = 0, binding = BINDING_GLOBAL_BRDF_TABLE) uniform mediump sampler2D u
 #include "lighting_data.h"
 #endif
 
-#ifdef SHADOWS
-
+#if defined(SHADOWS) && defined(SHADOWS_PRECOMPUTED)
+layout(set = 0, binding = BINDING_GLOBAL_DIRECTIONAL_SHADOW) uniform mediump texture2D uShadowmap;
+#elif defined(SHADOWS)
 #ifndef SHADOW_TRANSFORMS
 #error "Must define SHADOW_TRANSFORMS."
 #endif

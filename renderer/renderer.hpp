@@ -237,5 +237,8 @@ class DeferredLightRenderer
 {
 public:
 	static void render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context, Renderer::RendererOptionFlags flags);
+	static void render_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const Vulkan::ImageView &output, const Vulkan::ImageView &depth);
 };
 }

@@ -128,7 +128,7 @@ void main()
 
         // For testing purposes.
         FragColor = 0.1 * ndotl * registers.sun_color *
-            (0.1 + 0.9 * ray_query_sample_shadow(reflect_pos, registers.sun_direction, 1000000.0)) * base_color;
+            (0.1 + 0.9 * ray_query_sample_shadow(reflect_pos, registers.sun_direction, 0.0, 1000000.0)) * base_color;
     }
     else
     {

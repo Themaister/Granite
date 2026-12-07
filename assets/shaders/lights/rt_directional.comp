@@ -1,0 +1,83 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "../inc/meshlet_payload_constants.h"
+#include "../inc/meshlet_render_types.h"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// This is only a test shader. The lighting model is obviously completely busted.
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
+layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
+layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4, scalar) readonly buffer Indices16
+{
+    u16vec3 data[];
+} indices16;
+
+struct TexturedAttr
+{
+    uint normal;
+    uint tangent;
+    vec2 uv;
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
+{
+    TexturedAttr data[];
+} attrs;
+
+layout(set = 0, binding = 6) uniform texture2D uDepth;
+layout(set = 0, binding = 7, r8) writeonly uniform image2D uOutput;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 sun_direction;
+    vec2 inv_resolution;
+} registers;
+
+rayQueryEXT GLOBAL_RAY_QUERY;
+#include "rt_ray_query.h"
+
+void main()
+{
+    float depth = texelFetch(uDepth, ivec2(gl_GlobalInvocationID.xy), 0).x;
+    vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.01, pos);
+
+    float shadow;
+    if (depth == 0.0)
+        shadow = 0.0;
+    else
+        shadow = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1000000.0);
+
+    // TODO: Denoise this.
+    imageStore(uOutput, ivec2(gl_GlobalInvocationID.xy), vec4(shadow));
+}

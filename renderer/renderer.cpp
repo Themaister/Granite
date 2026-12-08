@@ -1028,23 +1028,56 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 
 static std::atomic<uint32_t> seed;
 
+void DeferredLightRenderer::denoise_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const Vulkan::ImageView &output, const Vulkan::ImageView &input,
+		const Vulkan::ImageView &depth)
+{
+	cmd.set_program("builtin://shaders/lights/rt_directional_denoise.comp");
+	cmd.set_storage_texture(0, 0, output);
+	cmd.set_texture(0, 1, input);
+	cmd.set_texture(0, 2, depth);
+
+	struct Push
+	{
+		mat4 inv_view_projection;
+		vec2 inv_resolution;
+	} push;
+
+	push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+	push.inv_resolution.x = 1.0f / float(output.get_view_width());
+	push.inv_resolution.y = 1.0f / float(output.get_view_height());
+	cmd.push_constants(&push, 0, sizeof(push));
+
+	cmd.enable_subgroup_size_control(true);
+	cmd.set_subgroup_size_log2(true, 2, 7);
+	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
+	cmd.enable_subgroup_size_control(false);
+}
+
 void DeferredLightRenderer::reproject_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &,
 		const Vulkan::ImageView &output,
 		const Vulkan::ImageView &input, const Vulkan::ImageView *input_history,
-		const Vulkan::ImageView &mv)
+		const Vulkan::ImageView &mv,
+		const Vulkan::ImageView &depth, const Vulkan::ImageView *depth_history)
 {
 	cmd.set_program("builtin://shaders/lights/rt_directional_reproject.comp");
 	cmd.set_storage_texture(0, 0, output);
 	cmd.set_texture(0, 1, input);
 	cmd.set_texture(0, 2, input_history ? *input_history : input, StockSampler::LinearClamp);
 	cmd.set_texture(0, 3, mv);
+	cmd.set_texture(0, 4, depth);
+	cmd.set_texture(0, 5, depth_history ? *depth_history : depth, StockSampler::NearestClamp);
 
 	struct ShadowsPush
 	{
+		alignas(8) vec2 resolution;
 		alignas(8) vec2 inv_resolution;
 	} shadows_push = {};
 
+	shadows_push.resolution.x = float(output.get_view_width());
+	shadows_push.resolution.y = float(output.get_view_height());
 	shadows_push.inv_resolution.x = 1.0f / float(output.get_view_width());
 	shadows_push.inv_resolution.y = 1.0f / float(output.get_view_height());
 	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
@@ -1159,7 +1192,8 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	{
 		defines.emplace_back("SHADOWS", 1);
 
-		if (light.shadows->get_format() == VK_FORMAT_R16_SFLOAT)
+		if (light.shadows->get_format() == VK_FORMAT_R16_SFLOAT ||
+		    light.shadows->get_format() == VK_FORMAT_R8_UNORM)
 		{
 			defines.emplace_back("SHADOWS_PRECOMPUTED", 1);
 		}

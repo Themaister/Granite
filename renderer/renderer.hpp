@@ -245,6 +245,10 @@ public:
 	static void reproject_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
 		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView *input_history,
-		const Vulkan::ImageView &mv);
+		const Vulkan::ImageView &mv, const Vulkan::ImageView &depth, const Vulkan::ImageView *depth_hist);
+
+	static void denoise_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView &depth);
 };
 }

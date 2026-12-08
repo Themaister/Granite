@@ -1,0 +1,89 @@
+#version 460
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_KHR_shader_subgroup_basic : require
+
+layout(local_size_x = 64) in;
+
+layout(set = 0, binding = 0, r8) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 1) uniform texture2D uInput;
+layout(set = 0, binding = 2) uniform texture2D uDepth;
+
+layout(push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec2 inv_resolution;
+} registers;
+
+uvec2 unswizzle64(uint lane)
+{
+    uint x = bitfieldExtract(lane, 0, 1);
+    uint y = bitfieldExtract(lane, 1, 2);
+    x |= bitfieldExtract(lane, 3, 2) << 1;
+    y |= bitfieldExtract(lane, 5, 1) << 2;
+    return uvec2(x, y);
+}
+
+shared float shared_shadows[16][17];
+//shared float shared_nonlinear_depth[16][17];
+shared vec3 shared_world_pos[16][17];
+
+// TODO: We should probably consider distance to occluder here?
+// Maybe consider sample variance as well to guide how wide the blur kernel is?
+float compute_bilateral_weight(vec3 self_pos, vec3 other_pos)
+{
+    vec3 d = self_pos - other_pos;
+    float dist_sqr = dot(d, d);
+    return exp2(-100.0 * dist_sqr);
+}
+
+void main()
+{
+    uint lane_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
+    uvec2 local_coord = unswizzle64(lane_index);
+    uvec2 global_coord = 8u * gl_WorkGroupID.xy + local_coord;
+
+    // Fetch 16x16 footprint.
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            ivec2 tex_coord = ivec2(global_coord) + 8 * ivec2(x, y) - 4;
+            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = texelFetch(uInput, tex_coord, 0).x;
+            float d = texelFetch(uDepth, tex_coord, 0).x;
+            //shared_nonlinear_depth[y * 8 + local_coord.y][x * 8 + local_coord.x] = d;
+
+            vec2 uv = (vec2(tex_coord) + 0.5) * registers.inv_resolution;
+            vec4 world_clip = registers.inv_view_projection * vec4(2.0 * uv - 1.0, d, 1.0);
+            vec3 world_pos = world_clip.xyz / world_clip.w;
+            shared_world_pos[y * 8 + local_coord.y][x * 8 + local_coord.x] = world_pos;
+        }
+    }
+
+    barrier();
+
+    //float self_d = shared_nonlinear_depth[local_coord.y + 4][local_coord.x + 4];
+    vec3 self_pos = shared_world_pos[local_coord.y + 4][local_coord.x + 4];
+
+    float w = 1.0;
+    float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
+
+    for (int y = -4; y <= 4; y++)
+    {
+        for (int x = -4; x <= 4; x++)
+        {
+            if (x == 0 && y == 0)
+                continue;
+
+            vec3 pos = shared_world_pos[local_coord.y + y + 4][local_coord.x + x + 4];
+            float bilateral_weight = compute_bilateral_weight(self_pos, pos);
+
+            float s = shared_shadows[local_coord.y + y + 4][local_coord.x + x + 4];
+            shadow += bilateral_weight * s;
+            w += bilateral_weight;
+        }
+    }
+
+    shadow /= w;
+
+    imageStore(uOutput, ivec2(global_coord), vec4(shadow));
+}

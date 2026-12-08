@@ -8,6 +8,8 @@ layout(set = 0, binding = 0, r16f) writeonly uniform image2D uOutput;
 layout(set = 0, binding = 1) uniform texture2D uNoisyOutput;
 layout(set = 0, binding = 2) uniform sampler2D uHistory;
 layout(set = 0, binding = 3) uniform texture2D uMV;
+layout(set = 0, binding = 4) uniform texture2D uDepth;
+layout(set = 0, binding = 5) uniform sampler2D uHistoryDepth;
 
 uvec2 unswizzle64(uint lane)
 {
@@ -20,6 +22,7 @@ uvec2 unswizzle64(uint lane)
 
 layout(push_constant) uniform Registers
 {
+    vec2 resolution;
     vec2 inv_resolution;
 } registers;
 
@@ -54,11 +57,14 @@ void main()
             float d = shared_shadows[local_coord.y + 4 + y][local_coord.x + 4 + x];
             // These values can only be 0 or 1.
             shadow_sum += d;
+
+            // TODO: Maybe we should weight the variance by depth discontinuities too?
+            // This implementation would get false variance.
         }
     }
 
     // Simple variance based history clipping.
-    shadow_sum /= 25.0;
+    shadow_sum /= 5.0 * 5.0;
     // E(x^2) - E(x)^2
     // E(x^2) == E(x) due to binary test.
     float variance = shadow_sum - shadow_sum * shadow_sum;
@@ -71,15 +77,44 @@ void main()
     vec2 uv = vec2(global_coord) + 0.5;
     vec2 normalized_uv = uv * registers.inv_resolution;
 
-    // Do we need to do like TAA and sample nearest MV?
+    // Do we need to do like TAA and sample nearest MV first?
     vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(global_coord), 0).xy;
+    float d = texelFetch(uDepth, ivec2(global_coord), 0).x;
 
-    // TODO: We might want to do some extra rejection heuristics to reject bad input.
-    if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
+    if (d != 0.0)
     {
-        float hist = textureLod(uHistory, old_coord, 0.0).x;
-        hist = clamp(hist, min_shadow, max_shadow);
-        shadow = mix(hist, shadow, 0.05);
+        if (all(bvec4(greaterThan(old_coord, vec2(0.0)), lessThan(old_coord, vec2(1.0)))))
+        {
+            vec2 old_coord_unnormalized = old_coord * registers.resolution + 0.5;
+            vec2 old_coord_unnormalized_floor = floor(old_coord_unnormalized);
+            vec2 bilinear_weights = old_coord_unnormalized - old_coord_unnormalized_floor;
+            old_coord = old_coord_unnormalized_floor * registers.inv_resolution;
+
+            vec4 hist = textureGather(uHistory, old_coord).wzxy;
+            vec4 resampled_depths = textureGather(uHistoryDepth, vec2(old_coord)).wzxy;
+
+            // Variance clip the history per sample.
+            hist = clamp(hist, vec4(min_shadow), vec4(max_shadow));
+
+            vec4 diffs = abs(resampled_depths - d);
+            diffs /= d;
+
+            // Allow up to 20% depth discontinuity. Fall off quickly with square.
+            vec4 weights = clamp(1.0 - 5.0 * diffs, vec4(0.0), vec4(1.0));
+            weights *= weights;
+
+            // Strong temporal persistence.
+            weights *= 50.0;
+            weights.xz *= 1.0 - bilinear_weights.x;
+            weights.yw *= bilinear_weights.x;
+            weights.xy *= 1.0 - bilinear_weights.y;
+            weights.zw *= bilinear_weights.y;
+
+            // Bilateral reprojection. Accept each sample in isolation with their own weights.
+            shadow += dot(weights, hist);
+            float w = 1.0 + dot(weights, vec4(1.0));
+            shadow /= w;
+        }
     }
 
     imageStore(uOutput, ivec2(global_coord), vec4(shadow));

@@ -33,13 +33,12 @@ shared float shared_penumbra[16][17];
 float compute_bilateral_weight(vec3 self_pos, vec3 other_pos, float self_penumbra, float other_penumbra)
 {
     float max_occluder_distance = max(self_penumbra, other_penumbra);
-    if (max_occluder_distance < 0.0)
-        return 0.0;
+    max_occluder_distance = max(max_occluder_distance, 0.01);
 
     vec3 d = self_pos - other_pos;
     float dist_sqr = dot(d, d);
     float inv_sqr_dist = 1.0 / (max_occluder_distance * max_occluder_distance);
-    return inv_sqr_dist * exp2(-dist_sqr * inv_sqr_dist);
+    return inv_sqr_dist * exp2(-2.0 * dist_sqr * inv_sqr_dist);
 }
 
 void main()
@@ -75,7 +74,7 @@ void main()
     float w = 0.0;
     float shadow = 0.0;
 
-    #if 1
+#if 1
     for (int y = -4; y <= 4; y++)
     {
         for (int x = -4; x <= 4; x++)
@@ -89,7 +88,10 @@ void main()
             w += bilateral_weight;
         }
     }
-    #endif
+#else
+    shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
+    w = 1.0;
+#endif
 
     shadow /= max(w, 0.0001);
 

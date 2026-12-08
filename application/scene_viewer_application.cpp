@@ -1106,7 +1106,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 			auto &output_view = graph.get_physical_texture_resource(output);
 			auto &input_view = graph.get_physical_texture_resource(input);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
-			auto &dist_view = graph.get_physical_texture_resource(depth_input);
+			auto &dist_view = graph.get_physical_texture_resource(dist_input);
 
 			DeferredLightRenderer::denoise_directional_shadows_rt(cmd, context, output_view, input_view, depth_view, dist_view);
 		});

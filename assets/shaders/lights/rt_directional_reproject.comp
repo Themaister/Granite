@@ -5,7 +5,7 @@
 layout(local_size_x = 64) in;
 
 layout(set = 0, binding = 0, r16f) writeonly uniform image2D uOutput;
-layout(set = 0, binding = 1) uniform texture2D uNoisyOutput;
+layout(set = 0, binding = 1) uniform texture2D uOccluderDistance;
 layout(set = 0, binding = 2) uniform sampler2D uHistory;
 layout(set = 0, binding = 3) uniform texture2D uMV;
 layout(set = 0, binding = 4) uniform texture2D uDepth;
@@ -26,7 +26,7 @@ layout(push_constant) uniform Registers
     vec2 inv_resolution;
 } registers;
 
-shared float shared_shadows[16][17];
+shared float shared_occluder_distance[16][17];
 
 void main()
 {
@@ -40,7 +40,8 @@ void main()
         for (int x = 0; x < 2; x++)
         {
             ivec2 tex_coord = 8 * (ivec2(gl_WorkGroupID.xy) + ivec2(x, y)) + ivec2(local_coord) - 4;
-            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = 1.0 - step(0.0, texelFetch(uNoisyOutput, tex_coord, 0).x);
+            shared_occluder_distance[y * 8 + local_coord.y][x * 8 + local_coord.x] =
+                texelFetch(uOccluderDistance, tex_coord, 0).x;
         }
     }
 
@@ -49,12 +50,16 @@ void main()
     // Sample in a 5x5 region. If all pixels are either fully in shadow or in light, accept it as-is.
     // Could expand it to 9x9 region, but we probably want a tiny Hi-Z structure in group-shared for that to accelerate it.
     float shadow_sum = 0.0;
+    float max_distance_to_occluder = 0.0;
 
     for (int y = -3; y <= 3; y++)
     {
         for (int x = -3; x <= 3; x++)
         {
-            float d = shared_shadows[local_coord.y + 4 + y][local_coord.x + 4 + x];
+            float dist = shared_occluder_distance[local_coord.y + 4 + y][local_coord.x + 4 + x];
+            max_distance_to_occluder = max(max_distance_to_occluder, dist);
+
+            float d = 1.0 - step(0.0, dist);
             // These values can only be 0 or 1.
             shadow_sum += d;
 
@@ -68,7 +73,12 @@ void main()
     // E(x^2) - E(x)^2
     // E(x^2) == E(x) due to binary test.
     float variance = max(shadow_sum - shadow_sum * shadow_sum, 0.0);
-    float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
+    float shadow = 1.0 - step(0.0, shared_occluder_distance[local_coord.y + 4][local_coord.x + 4]);
+
+    // As maximum occluded length increases, the shadows get softer, with more noise. Account for this.
+    // To avoid pumping artifacts where we falsely reject history, large maximum occluder sizes in the neighborhood
+    // should increase the maximum variance we accept.
+    variance = max(variance, 0.05);
 
     // At maximum variance, fully open the faucet.
     float min_shadow = shadow_sum - 2.0 * variance;
@@ -100,12 +110,14 @@ void main()
             vec4 diffs = abs(resampled_depths - d);
             diffs /= d;
 
-            // Allow up to 20% depth discontinuity. Fall off quickly with square.
-            vec4 weights = clamp(1.0 - 5.0 * diffs, vec4(0.0), vec4(1.0));
+            // Allow up to 5% depth discontinuity. Fall off quickly with square.
+            vec4 weights = clamp(1.0 - 20.0 * diffs, vec4(0.0), vec4(1.0));
             weights *= weights;
 
+            float temporal_strength = mix(10.0, 100.0, variance);
+
             // Strong temporal persistence, relax it in motion.
-            weights *= max(50.0 - length(mv) * 5000.0, 1.0);
+            weights *= max(temporal_strength * (1.0 - length(mv) * 100.0), 1.0);
             weights.xz *= 1.0 - bilinear_weights.x;
             weights.yw *= bilinear_weights.x;
             weights.xy *= 1.0 - bilinear_weights.y;

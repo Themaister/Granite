@@ -85,7 +85,7 @@ vec2 random2(vec3 coord, uint frame_seed)
     seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
     seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
     seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    return vec2(bitfieldExtract(seed.x, 16, 8), bitfieldExtract(seed.x, 24, 8)) * (1.0 / 255.0);
+    return unpackUnorm2x16(seed.x);
 }
 
 // Slight perturbation, used for soft sun shadows since the sun is not an infinitely small point.

@@ -50,9 +50,9 @@ void main()
     // Could expand it to 9x9 region, but we probably want a tiny Hi-Z structure in group-shared for that to accelerate it.
     float shadow_sum = 0.0;
 
-    for (int y = -2; y <= 2; y++)
+    for (int y = -3; y <= 3; y++)
     {
-        for (int x = -2; x <= 2; x++)
+        for (int x = -3; x <= 3; x++)
         {
             float d = shared_shadows[local_coord.y + 4 + y][local_coord.x + 4 + x];
             // These values can only be 0 or 1.
@@ -64,10 +64,10 @@ void main()
     }
 
     // Simple variance based history clipping.
-    shadow_sum /= 5.0 * 5.0;
+    shadow_sum /= 7.0 * 7.0;
     // E(x^2) - E(x)^2
     // E(x^2) == E(x) due to binary test.
-    float variance = shadow_sum - shadow_sum * shadow_sum;
+    float variance = max(shadow_sum - shadow_sum * shadow_sum, 0.0);
     float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
 
     // At maximum variance, fully open the faucet.
@@ -78,7 +78,8 @@ void main()
     vec2 normalized_uv = uv * registers.inv_resolution;
 
     // Do we need to do like TAA and sample nearest MV first?
-    vec2 old_coord = normalized_uv - texelFetch(uMV, ivec2(global_coord), 0).xy;
+    vec2 mv = texelFetch(uMV, ivec2(global_coord), 0).xy;
+    vec2 old_coord = normalized_uv - mv;
     float d = texelFetch(uDepth, ivec2(global_coord), 0).x;
 
     if (d != 0.0)
@@ -103,8 +104,8 @@ void main()
             vec4 weights = clamp(1.0 - 5.0 * diffs, vec4(0.0), vec4(1.0));
             weights *= weights;
 
-            // Strong temporal persistence.
-            weights *= 50.0;
+            // Strong temporal persistence, relax it in motion.
+            weights *= max(50.0 - length(mv) * 5000.0, 1.0);
             weights.xz *= 1.0 - bilinear_weights.x;
             weights.yw *= bilinear_weights.x;
             weights.xy *= 1.0 - bilinear_weights.y;

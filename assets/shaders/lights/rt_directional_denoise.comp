@@ -67,6 +67,7 @@ void main()
     float w = 1.0;
     float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
 
+    #if 0
     for (int y = -4; y <= 4; y++)
     {
         for (int x = -4; x <= 4; x++)
@@ -82,6 +83,7 @@ void main()
             w += bilateral_weight;
         }
     }
+    #endif
 
     shadow /= w;
 

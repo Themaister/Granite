@@ -7,6 +7,7 @@ layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, r8) writeonly uniform image2D uOutput;
 layout(set = 0, binding = 1) uniform texture2D uInput;
 layout(set = 0, binding = 2) uniform texture2D uDepth;
+layout(set = 0, binding = 3) uniform texture2D uDistanceToOccluder;
 
 layout(push_constant) uniform Registers
 {
@@ -24,16 +25,21 @@ uvec2 unswizzle64(uint lane)
 }
 
 shared float shared_shadows[16][17];
-//shared float shared_nonlinear_depth[16][17];
 shared vec3 shared_world_pos[16][17];
+shared float shared_penumbra[16][17];
 
 // TODO: We should probably consider distance to occluder here?
 // Maybe consider sample variance as well to guide how wide the blur kernel is?
-float compute_bilateral_weight(vec3 self_pos, vec3 other_pos)
+float compute_bilateral_weight(vec3 self_pos, vec3 other_pos, float self_penumbra, float other_penumbra)
 {
+    float max_occluder_distance = max(self_penumbra, other_penumbra);
+    if (max_occluder_distance < 0.0)
+        return 0.0;
+
     vec3 d = self_pos - other_pos;
     float dist_sqr = dot(d, d);
-    return exp2(-100.0 * dist_sqr);
+    float inv_sqr_dist = 1.0 / (max_occluder_distance * max_occluder_distance);
+    return inv_sqr_dist * exp2(-dist_sqr * inv_sqr_dist);
 }
 
 void main()
@@ -48,10 +54,12 @@ void main()
         for (int x = 0; x < 2; x++)
         {
             ivec2 tex_coord = ivec2(global_coord) + 8 * ivec2(x, y) - 4;
-            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = texelFetch(uInput, tex_coord, 0).x;
-            float d = texelFetch(uDepth, tex_coord, 0).x;
-            //shared_nonlinear_depth[y * 8 + local_coord.y][x * 8 + local_coord.x] = d;
+            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] =
+                texelFetch(uInput, tex_coord, 0).x;
+            shared_penumbra[y * 8 + local_coord.y][x * 8 + local_coord.x] =
+                texelFetch(uDistanceToOccluder, tex_coord, 0).x * 0.005;
 
+            float d = texelFetch(uDepth, tex_coord, 0).x;
             vec2 uv = (vec2(tex_coord) + 0.5) * registers.inv_resolution;
             vec4 world_clip = registers.inv_view_projection * vec4(2.0 * uv - 1.0, d, 1.0);
             vec3 world_pos = world_clip.xyz / world_clip.w;
@@ -61,31 +69,29 @@ void main()
 
     barrier();
 
-    //float self_d = shared_nonlinear_depth[local_coord.y + 4][local_coord.x + 4];
     vec3 self_pos = shared_world_pos[local_coord.y + 4][local_coord.x + 4];
+    float self_penumbra = shared_penumbra[local_coord.y + 4][local_coord.x + 4];
 
-    float w = 1.0;
-    float shadow = shared_shadows[local_coord.y + 4][local_coord.x + 4];
+    float w = 0.0;
+    float shadow = 0.0;
 
-    #if 0
+    #if 1
     for (int y = -4; y <= 4; y++)
     {
         for (int x = -4; x <= 4; x++)
         {
-            if (x == 0 && y == 0)
-                continue;
-
             vec3 pos = shared_world_pos[local_coord.y + y + 4][local_coord.x + x + 4];
-            float bilateral_weight = compute_bilateral_weight(self_pos, pos);
-
+            float penumbra = shared_penumbra[local_coord.y + y + 4][local_coord.x + x + 4];
             float s = shared_shadows[local_coord.y + y + 4][local_coord.x + x + 4];
+            float bilateral_weight = compute_bilateral_weight(self_pos, pos, self_penumbra, penumbra);
+
             shadow += bilateral_weight * s;
             w += bilateral_weight;
         }
     }
     #endif
 
-    shadow /= w;
+    shadow /= max(w, 0.0001);
 
     imageStore(uOutput, ivec2(global_coord), vec4(shadow));
 }

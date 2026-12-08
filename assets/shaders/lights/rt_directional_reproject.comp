@@ -40,7 +40,7 @@ void main()
         for (int x = 0; x < 2; x++)
         {
             ivec2 tex_coord = 8 * (ivec2(gl_WorkGroupID.xy) + ivec2(x, y)) + ivec2(local_coord) - 4;
-            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = texelFetch(uNoisyOutput, tex_coord, 0).x;
+            shared_shadows[y * 8 + local_coord.y][x * 8 + local_coord.x] = 1.0 - step(0.0, texelFetch(uNoisyOutput, tex_coord, 0).x);
         }
     }
 

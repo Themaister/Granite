@@ -51,7 +51,7 @@ layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
 } attrs;
 
 layout(set = 0, binding = 6) uniform texture2D uDepth;
-layout(set = 0, binding = 7, r8) writeonly uniform image2D uOutput;
+layout(set = 0, binding = 7, r16f) writeonly uniform image2D uOutput;
 layout(set = 0, binding = 8) uniform texture2D uOldOutput;
 layout(set = 0, binding = 9) uniform texture2D uMV;
 
@@ -95,9 +95,9 @@ void main()
 
     float shadow;
     if (depth == 0.0)
-        shadow = 0.0;
+        shadow = -1.0;
     else
-        shadow = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1000000.0);
+        shadow = ray_query_sample_shadow_distance(pos, sampled_dir, 0.005, 1000000.0);
 
     imageStore(uOutput, ivec2(global_coord), vec4(shadow));
 }

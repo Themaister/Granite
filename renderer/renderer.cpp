@@ -1031,12 +1031,13 @@ static std::atomic<uint32_t> seed;
 void DeferredLightRenderer::denoise_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
 		const Vulkan::ImageView &output, const Vulkan::ImageView &input,
-		const Vulkan::ImageView &depth)
+		const Vulkan::ImageView &depth, const Vulkan::ImageView &distance)
 {
 	cmd.set_program("builtin://shaders/lights/rt_directional_denoise.comp");
 	cmd.set_storage_texture(0, 0, output);
 	cmd.set_texture(0, 1, input);
 	cmd.set_texture(0, 2, depth);
+	cmd.set_texture(0, 3, distance);
 
 	struct Push
 	{

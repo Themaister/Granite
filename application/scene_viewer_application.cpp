@@ -1052,7 +1052,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 	// Raw trace
 	{
 		auto &trace_pass = graph.add_pass(tagcat("shadow-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
-		auto &output = trace_pass.add_storage_texture_output(tagcat("shadow-trace", tag), shadowmap_u8);
+		auto &output = trace_pass.add_storage_texture_output(tagcat("shadow-trace", tag), shadowmap_f16);
 		output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		auto &depth_input = trace_pass.add_texture_input(depth);
 
@@ -1099,14 +1099,16 @@ void SceneViewerApplication::add_shadow_pass_rt(
 		auto &output = denoise_pass.add_storage_texture_output(tagcat("shadow", tag), shadowmap_u8);
 		auto &input = denoise_pass.add_texture_input(tagcat("shadow-reprojected", tag));
 		auto &depth_input = denoise_pass.add_texture_input(depth);
+		auto &dist_input = denoise_pass.add_texture_input(tagcat("shadow-trace", tag));
 
 		denoise_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
 			auto &output_view = graph.get_physical_texture_resource(output);
 			auto &input_view = graph.get_physical_texture_resource(input);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			auto &dist_view = graph.get_physical_texture_resource(depth_input);
 
-			DeferredLightRenderer::denoise_directional_shadows_rt(cmd, context, output_view, input_view, depth_view);
+			DeferredLightRenderer::denoise_directional_shadows_rt(cmd, context, output_view, input_view, depth_view, dist_view);
 		});
 	}
 }

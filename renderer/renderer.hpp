@@ -249,6 +249,7 @@ public:
 
 	static void denoise_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView &depth);
+		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView &depth,
+		const Vulkan::ImageView &distance_to_occluder);
 };
 }

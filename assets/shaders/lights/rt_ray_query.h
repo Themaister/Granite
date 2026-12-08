@@ -62,6 +62,18 @@ float ray_query_sample_shadow(vec3 pos, vec3 dir, float tmin, float tmax)
     return float(rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) == gl_RayQueryCommittedIntersectionNoneEXT);
 }
 
+float ray_query_sample_shadow_distance(vec3 pos, vec3 dir, float tmin, float tmax)
+{
+    rayQueryInitializeEXT(GLOBAL_RAY_QUERY, GLOBAL_RTAS, gl_RayFlagsSkipAABBEXT,
+            0x8 | 0x1 | 0x2, pos, tmin, dir, tmax);
+    ray_query_iterate_until_completion();
+
+    if (rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) != gl_RayQueryCommittedIntersectionNoneEXT)
+        return rayQueryGetIntersectionTEXT(GLOBAL_RAY_QUERY, true);
+    else
+        return -1.0;
+}
+
 // TODO: Could be extended to normal + PBR + etc.
 vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_index, vec2 bary)
 {

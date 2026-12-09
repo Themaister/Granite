@@ -54,12 +54,12 @@ void ray_query_iterate_until_completion()
     }
 }
 
-float ray_query_sample_shadow(vec3 pos, vec3 dir, float tmin, float tmax)
+bool ray_query_sample_shadow(vec3 pos, vec3 dir, float tmin, float tmax)
 {
     rayQueryInitializeEXT(GLOBAL_RAY_QUERY, GLOBAL_RTAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsSkipAABBEXT,
             0x8 | 0x1 | 0x2, pos, tmin, dir, tmax);
     ray_query_iterate_until_completion();
-    return float(rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) == gl_RayQueryCommittedIntersectionNoneEXT);
+    return rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) == gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
 float ray_query_sample_shadow_distance(vec3 pos, vec3 dir, float tmin, float tmax)

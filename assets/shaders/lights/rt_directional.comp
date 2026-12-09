@@ -7,7 +7,7 @@
 #extension GL_EXT_ray_flags_primitive_culling : require
 #extension GL_EXT_samplerless_texture_functions : require
 #extension GL_KHR_shader_subgroup_basic : require
-#extension GL_KHR_shader_subgroup_quad : require
+#extension GL_KHR_shader_subgroup_ballot : require
 
 #include "../inc/meshlet_payload_constants.h"
 #include "../inc/meshlet_render_types.h"
@@ -51,22 +51,25 @@ layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
 } attrs;
 
 layout(set = 0, binding = 6) uniform texture2D uDepth;
-layout(set = 0, binding = 7, r16f) writeonly uniform image2D uOutput;
-layout(set = 0, binding = 8) uniform texture2D uOldOutput;
-layout(set = 0, binding = 9) uniform texture2D uMV;
+
+layout(set = 0, binding = 7) writeonly buffer TileMask
+{
+    uint data[];
+} tile_mask;
 
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
     vec3 sun_direction;
-    vec2 resolution;
     vec2 inv_resolution;
     uint seed;
+    uint num_tiles_x;
 } registers;
 
 rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
 
+// Matches the FFX one.
 uvec2 unswizzle64(uint lane)
 {
     uint x = bitfieldExtract(lane, 0, 1);
@@ -75,6 +78,8 @@ uvec2 unswizzle64(uint lane)
     y |= bitfieldExtract(lane, 5, 1) << 2;
     return uvec2(x, y);
 }
+
+shared uvec2 shared_ballot;
 
 void main()
 {
@@ -92,12 +97,45 @@ void main()
 
     // 0.005 is approximately the radius of sun divided by distance to sun afaik.
     vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.005, pos, registers.seed);
+    bool visible = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1e6);
+    uvec4 ballot = subgroupBallot(visible);
 
-    float shadow;
-    if (depth == 0.0)
-        shadow = -1.0;
+    if (gl_SubgroupSize == 64)
+    {
+        uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2);
+        uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+        uint linear_tile1 = linear_tile0 + registers.num_tiles_x;
+
+        tile_mask.data[linear_tile0] = ballot.x;
+        tile_mask.data[linear_tile1] = ballot.y;
+    }
+    else if (gl_SubgroupSize == 32)
+    {
+        uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2) + uvec2(0, gl_SubgroupID);
+        uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+        tile_mask.data[linear_tile0] = ballot.x;
+    }
     else
-        shadow = ray_query_sample_shadow_distance(pos, sampled_dir, 0.005, 1000000.0);
+    {
+        if (lane_index == 0)
+            shared_ballot = uvec2(0);
 
-    imageStore(uOutput, ivec2(global_coord), vec4(shadow));
+        barrier();
+
+        uint base_lane = gl_SubgroupID * gl_SubgroupSize;
+        if (subgroupElect())
+            atomicOr(shared_ballot[base_lane / 32u], ballot.x << (base_lane & 31u));
+
+        barrier();
+
+        if (lane_index == 0)
+        {
+            uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2);
+            uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+            uint linear_tile1 = linear_tile0 + registers.num_tiles_x;
+
+            tile_mask.data[linear_tile0] = shared_ballot.x;
+            tile_mask.data[linear_tile1] = shared_ballot.y;
+        }
+    }
 }

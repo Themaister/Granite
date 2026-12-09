@@ -48,6 +48,7 @@ struct RenderParameters
 	mat4 unjittered_view_projection;
 	mat4 unjittered_inv_view_projection;
 	mat4 unjittered_prev_view_projection;
+	mat4 prev_view_projection;
 
 	alignas(16) vec3 camera_position;
 	alignas(16) vec3 camera_front;

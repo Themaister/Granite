@@ -237,19 +237,45 @@ class DeferredLightRenderer
 {
 public:
 	static void render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context, Renderer::RendererOptionFlags flags);
+};
 
+class SoftRTShadowsRenderer
+{
+public:
 	static void render_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &depth);
+		const Vulkan::Buffer &output, const Vulkan::ImageView &depth);
 
-	static void reproject_directional_shadows_rt(
-		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView *input_history,
-		const Vulkan::ImageView &mv, const Vulkan::ImageView &depth, const Vulkan::ImageView *depth_hist);
+	struct TileClassificationResources
+	{
+		const Vulkan::ImageView *depth;
+		const Vulkan::ImageView *mv;
+		const Vulkan::ImageView *normal;
+		const Vulkan::ImageView *history;
+		const Vulkan::ImageView *depth_history;
+		const Vulkan::Buffer *raw_trace_buffer;
+		const Vulkan::Buffer *tile_metadata;
+		const Vulkan::ImageView *reprojection_results;
+		const Vulkan::ImageView *moments_history;
+		const Vulkan::ImageView *moments;
+	};
 
-	static void denoise_directional_shadows_rt(
+	static void tile_classification_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &input, const Vulkan::ImageView &depth,
-		const Vulkan::ImageView &distance_to_occluder);
+		const TileClassificationResources &resources);
+
+	struct FilterResources
+	{
+		const Vulkan::ImageView *depth;
+		const Vulkan::ImageView *normal;
+		const Vulkan::Buffer *tile_metadata;
+		const Vulkan::ImageView *scratch0;
+		const Vulkan::ImageView *scratch1;
+		const Vulkan::ImageView *output;
+	};
+
+	static void filter_soft_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const FilterResources &resources);
 };
 }

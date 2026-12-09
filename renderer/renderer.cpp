@@ -1028,69 +1028,111 @@ void Renderer::render_debug_aabb(RenderQueue &queue, const RenderContext &contex
 
 static std::atomic<uint32_t> seed;
 
-void DeferredLightRenderer::denoise_directional_shadows_rt(
+void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::ImageView &output, const Vulkan::ImageView &input,
-		const Vulkan::ImageView &depth, const Vulkan::ImageView &distance)
+		const FilterResources &resources)
 {
-	cmd.set_program("builtin://shaders/lights/rt_directional_denoise.comp");
-	cmd.set_storage_texture(0, 0, output);
-	cmd.set_texture(0, 1, input);
-	cmd.set_texture(0, 2, depth);
-	cmd.set_texture(0, 3, distance);
+	cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass0.spv");
 
-	struct Push
+	cmd.set_texture(0, 0, *resources.depth);
+	cmd.set_texture(0, 1, *resources.normal);
+	cmd.set_storage_buffer(0, 2, *resources.tile_metadata);
+
+	// The output of the first denoiser pass seems to be fed back to tile classification pass?
+	cmd.set_texture(0, 3, *resources.scratch0);
+	cmd.set_storage_texture(0, 4, *resources.scratch1);
+
+	struct UBO
 	{
-		mat4 inv_view_projection;
-		vec2 inv_resolution;
-	} push;
+		mat4 projection_inverse;
+		uvec2 buffer_dimensions;
+		vec2 inv_buffer_dimensions;
+		float depth_similarity_sigma;
+		float padding[3];
+	};
 
-	push.inv_view_projection = context.get_render_parameters().inv_view_projection;
-	push.inv_resolution.x = 1.0f / float(output.get_view_width());
-	push.inv_resolution.y = 1.0f / float(output.get_view_height());
-	cmd.push_constants(&push, 0, sizeof(push));
+	auto *ubo = cmd.allocate_typed_constant_data<UBO>(1, 0, 1);
+	ubo->projection_inverse = context.get_render_parameters().inv_projection;
+	ubo->buffer_dimensions.x = float(resources.output->get_view_width());
+	ubo->buffer_dimensions.y = float(resources.output->get_view_height());
+	ubo->inv_buffer_dimensions.x = 1.0f / float(resources.output->get_view_width());
+	ubo->inv_buffer_dimensions.y = 1.0f / float(resources.output->get_view_height());
+	ubo->depth_similarity_sigma = 1.0f;
 
-	cmd.enable_subgroup_size_control(true);
-	cmd.set_subgroup_size_log2(true, 2, 7);
-	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
-	cmd.enable_subgroup_size_control(false);
+	cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
+
+	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+	            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+	// Pass 1
+	{
+		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass1.spv");
+		cmd.set_texture(0, 3, *resources.scratch0);
+		cmd.set_storage_texture(0, 4, *resources.scratch1);
+		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
+	}
+
+	cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+				VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+	// Pass 2
+	{
+		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass2.spv");
+		cmd.set_texture(0, 3, *resources.scratch1);
+		cmd.set_storage_texture(0, 4, *resources.output);
+		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
+	}
 }
 
-void DeferredLightRenderer::reproject_directional_shadows_rt(
-		Vulkan::CommandBuffer &cmd, const RenderContext &,
-		const Vulkan::ImageView &output,
-		const Vulkan::ImageView &input, const Vulkan::ImageView *input_history,
-		const Vulkan::ImageView &mv,
-		const Vulkan::ImageView &depth, const Vulkan::ImageView *depth_history)
+void SoftRTShadowsRenderer::tile_classification_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const TileClassificationResources &resources)
 {
-	cmd.set_program("builtin://shaders/lights/rt_directional_reproject.comp");
-	cmd.set_storage_texture(0, 0, output);
-	cmd.set_texture(0, 1, input);
-	cmd.set_texture(0, 2, input_history ? *input_history : input, StockSampler::LinearClamp);
-	cmd.set_texture(0, 3, mv);
-	cmd.set_texture(0, 4, depth);
-	cmd.set_texture(0, 5, depth_history ? *depth_history : depth, StockSampler::NearestClamp);
+	// For now, just use the raw HLSL output as-is. Can port to GLSL if need be.
+	cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/tile_classification.spv");
+	cmd.set_texture(0, 0, *resources.depth);
+	cmd.set_texture(0, 1, *resources.mv);
+	cmd.set_texture(0, 2, *resources.normal);
+	cmd.set_texture(0, 3, *resources.history);
+	cmd.set_texture(0, 4, resources.depth_history ? *resources.depth_history : *resources.depth);
+	cmd.set_storage_buffer(0, 5, *resources.raw_trace_buffer);
+	cmd.set_storage_buffer(0, 6, *resources.tile_metadata);
+	cmd.set_storage_texture(0, 7, *resources.reprojection_results);
+	cmd.set_texture(0, 8, resources.moments_history ? *resources.moments_history : *resources.depth);
+	cmd.set_storage_texture(0, 9, *resources.moments_history);
+	cmd.set_sampler(0, 10, StockSampler::LinearClamp);
 
-	struct ShadowsPush
+	struct UBO
 	{
-		alignas(8) vec2 resolution;
-		alignas(8) vec2 inv_resolution;
-	} shadows_push = {};
+		vec3 eye;
+		int32_t first_frame;
+		uvec2 buffer_dimensions;
+		vec2 inv_buffer_dimensions;
+		mat4 projection_inverse;
+		mat4 reprojection_matrix;
+		mat4 view_projection_inverse;
+	};
 
-	shadows_push.resolution.x = float(output.get_view_width());
-	shadows_push.resolution.y = float(output.get_view_height());
-	shadows_push.inv_resolution.x = 1.0f / float(output.get_view_width());
-	shadows_push.inv_resolution.y = 1.0f / float(output.get_view_height());
-	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
+	auto *ubo = cmd.allocate_typed_constant_data<UBO>(1, 0, 1);
+	ubo->eye = context.get_render_parameters().camera_position;
+	ubo->first_frame = resources.depth_history == nullptr;
+	ubo->buffer_dimensions.x = resources.depth->get_view_width();
+	ubo->buffer_dimensions.y = resources.depth->get_view_height();
+	ubo->inv_buffer_dimensions.x = 1.0f / float(resources.depth->get_view_width());
+	ubo->inv_buffer_dimensions.y = 1.0f / float(resources.depth->get_view_height());
+	ubo->projection_inverse = context.get_render_parameters().inv_projection;
 
-	cmd.enable_subgroup_size_control(true);
-	cmd.set_subgroup_size_log2(true, 2, 7);
-	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
-	cmd.enable_subgroup_size_control(false);
+	// I guess we need to keep the jitter so that reprojection analysis can work?
+	ubo->reprojection_matrix = context.get_render_parameters().prev_view_projection *
+	                           context.get_render_parameters().inv_view_projection;
+
+	ubo->view_projection_inverse = context.get_render_parameters().inv_view_projection;
+
+	cmd.dispatch((resources.depth->get_view_width() + 7) / 8, (resources.depth->get_view_height() + 7) / 8, 1);
 }
 
-void DeferredLightRenderer::render_directional_shadows_rt(
-		CommandBuffer &cmd, const RenderContext &context, const Vulkan::ImageView &output,
+void SoftRTShadowsRenderer::render_directional_shadows_rt(
+		CommandBuffer &cmd, const RenderContext &context, const Vulkan::Buffer &output,
 		const Vulkan::ImageView &depth)
 {
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
@@ -1100,21 +1142,11 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 
 	if (!tlas || !indirect || !index || !attribute)
 	{
-		cmd.image_barrier(output.get_image(), VK_IMAGE_LAYOUT_UNDEFINED,
-		                  output.get_image().get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
-		                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
-		                  VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
-
-		VkClearValue value = {};
-		value.color.float32[0] = 1.0f;
-		cmd.clear_image(output.get_image(), value);
-
-		cmd.image_barrier(output.get_image(),
-		                  output.get_image().get_layout(VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL),
-		                  VK_IMAGE_LAYOUT_GENERAL,
-		                  VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
-		                  VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
-
+		cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+					VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		cmd.fill_buffer(output, 0);
+		cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
 		return;
 	}
 
@@ -1130,29 +1162,28 @@ void DeferredLightRenderer::render_directional_shadows_rt(
 	{
 		mat4 inv_view_projection;
 		alignas(16) vec3 sun_direction;
-		alignas(8) vec2 resolution;
 		alignas(8) vec2 inv_resolution;
 		uint32_t seed;
+		uint32_t num_tiles_x;
 	} shadows_push = {};
 
 	shadows_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 	shadows_push.sun_direction = context.get_lighting_parameters()->directional.direction;
-	shadows_push.resolution.x = float(output.get_view_width());
-	shadows_push.resolution.y = float(output.get_view_height());
-	shadows_push.inv_resolution.x = 1.0f / float(output.get_view_width());
-	shadows_push.inv_resolution.y = 1.0f / float(output.get_view_height());
+	shadows_push.inv_resolution.x = 1.0f / float(depth.get_view_width());
+	shadows_push.inv_resolution.y = 1.0f / float(depth.get_view_height());
 	shadows_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+	shadows_push.num_tiles_x = (depth.get_view_width() + 7) / 8;
 	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
 
 	cmd.set_storage_buffer(0, 3, *indirect);
 	cmd.set_storage_buffer(0, 4, *index);
 	cmd.set_storage_buffer(0, 5, *attribute);
 	cmd.set_texture(0, 6, depth);
-	cmd.set_storage_texture(0, 7, output);
+	cmd.set_storage_buffer(0, 7, output);
 
 	cmd.enable_subgroup_size_control(true);
-	cmd.set_subgroup_size_log2(true, 2, 7);
-	cmd.dispatch((output.get_view_width() + 7) / 8, (output.get_view_height() + 7) / 8, 1);
+	cmd.set_subgroup_size_log2(true, 2, 6);
+	cmd.dispatch((depth.get_view_width() + 7) / 8, (depth.get_view_height() + 7) / 8, 1);
 	cmd.enable_subgroup_size_control(false);
 }
 

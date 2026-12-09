@@ -38,6 +38,7 @@ void RenderContext::set_motion_vector_projections(const TemporalJitter &jitter)
 	camera.unjittered_view_projection = jitter.get_history_view_proj(0);
 	camera.unjittered_inv_view_projection = jitter.get_history_inv_view_proj(0);
 	camera.unjittered_prev_view_projection = jitter.get_history_view_proj(1);
+	camera.prev_view_projection = jitter.get_history_jittered_view_proj(1);
 }
 
 void RenderContext::set_frame_parameters(const FrameParameters &frame_)

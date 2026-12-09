@@ -1038,7 +1038,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	cmd.set_texture(0, 1, *resources.normal);
 	cmd.set_storage_buffer(0, 2, *resources.tile_metadata);
 
-	// The output of the first denoiser pass seems to be fed back to tile classification pass?
+	// The output of the first denoiser pass is fed back to tile classification pass.
 	cmd.set_texture(0, 3, *resources.scratch0);
 	cmd.set_storage_texture(0, 4, *resources.scratch1);
 
@@ -1068,7 +1068,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass1.spv");
 		cmd.set_texture(0, 3, *resources.scratch1);
-		cmd.set_storage_texture(0, 4, *resources.scratch2);
+		cmd.set_storage_texture(0, 4, *resources.scratch0);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}
 
@@ -1078,7 +1078,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	// Pass 2
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass2.spv");
-		cmd.set_texture(0, 3, *resources.scratch2);
+		cmd.set_texture(0, 3, *resources.scratch0);
 		cmd.set_storage_texture(0, 4, *resources.output);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}

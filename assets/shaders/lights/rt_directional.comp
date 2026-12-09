@@ -69,22 +69,12 @@ layout(std430, push_constant) uniform Registers
 rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
 
-// Matches the FFX one.
-uvec2 unswizzle64(uint lane)
-{
-    uint x = bitfieldExtract(lane, 0, 1);
-    uint y = bitfieldExtract(lane, 1, 2);
-    x |= bitfieldExtract(lane, 3, 2) << 1;
-    y |= bitfieldExtract(lane, 5, 1) << 2;
-    return uvec2(x, y);
-}
-
 shared uvec2 shared_ballot;
 
 void main()
 {
     uint lane_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
-    uvec2 local_coord = unswizzle64(lane_index);
+    uvec2 local_coord = uvec2(lane_index % 8, lane_index / 8);
     uvec2 global_coord = 8u * gl_WorkGroupID.xy + local_coord;
 
     float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;

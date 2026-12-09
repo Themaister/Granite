@@ -133,7 +133,7 @@ bool FFX_DNSR_Shadows_IsShadowReciever(uint2 p)
 
 #include "ffx_denoiser_shadows_tileclassification.h"
 
-[numthreads(8, 8, 1)]
+[numthreads(64, 1, 1)]
 void main(uint group_index : SV_GroupIndex, uint2 gid : SV_GroupID)
 {
     FFX_DNSR_Shadows_TileClassification(group_index, gid);

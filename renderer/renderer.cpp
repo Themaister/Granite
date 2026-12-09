@@ -1128,7 +1128,21 @@ void SoftRTShadowsRenderer::tile_classification_directional_shadows_rt(
 
 	ubo->view_projection_inverse = context.get_render_parameters().inv_view_projection;
 
+	cmd.enable_subgroup_size_control(false);
+
+	if (cmd.get_device().supports_subgroup_size_log2(true, 5, 5))
+	{
+		cmd.enable_subgroup_size_control(true);
+		cmd.set_subgroup_size_log2(true, 5, 5);
+	}
+	else if (cmd.get_device().supports_subgroup_size_log2(true, 2, 6))
+	{
+		cmd.enable_subgroup_size_control(true);
+		cmd.set_subgroup_size_log2(true, 2, 6);
+	}
+
 	cmd.dispatch((resources.depth->get_view_width() + 7) / 8, (resources.depth->get_view_height() + 7) / 8, 1);
+	cmd.enable_subgroup_size_control(false);
 }
 
 void SoftRTShadowsRenderer::render_directional_shadows_rt(

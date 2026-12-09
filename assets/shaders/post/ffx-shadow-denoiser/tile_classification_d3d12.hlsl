@@ -6,8 +6,6 @@ tile_classification
 
 ********************************************************************/
 
-#define INVERTED_DEPTH_RANGE
-
 struct FFX_DNSR_Shadows_Data_Defn
 {
     float3   Eye;

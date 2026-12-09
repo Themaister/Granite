@@ -136,13 +136,11 @@ float2 FFX_DNSR_Shadows_GetClosestVelocity(int2 did, float depth)
     float2 closest_velocity = FFX_DNSR_Shadows_ReadVelocity(did);
     float closest_depth = depth;
 
+    // maister: Just force the inverted depth path.
+
     float new_depth = QuadReadAcrossX(closest_depth);
     float2 new_velocity = QuadReadAcrossX(closest_velocity);
-#ifdef INVERTED_DEPTH_RANGE
     if (new_depth > closest_depth)
-#else
-    if (new_depth < closest_depth)
-#endif
     {
         closest_depth = new_depth;
         closest_velocity = new_velocity;
@@ -150,17 +148,14 @@ float2 FFX_DNSR_Shadows_GetClosestVelocity(int2 did, float depth)
 
     new_depth = QuadReadAcrossY(closest_depth);
     new_velocity = QuadReadAcrossY(closest_velocity);
-#ifdef INVERTED_DEPTH_RANGE
     if (new_depth > closest_depth)
-#else
-    if (new_depth < closest_depth)
-#endif
     {
         closest_depth = new_depth;
         closest_velocity = new_velocity;
     }
 
-    return closest_velocity * float2(0.5f, -0.5f);  // from ndc to uv
+    // maister: Don't do any weird conversion here.
+    return closest_velocity;
 }
 
 #define KERNEL_RADIUS 8

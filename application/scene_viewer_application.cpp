@@ -1092,7 +1092,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 		auto &mv_input = classification_pass.add_texture_input(mv);
 		auto &normal_input = classification_pass.add_texture_input(normal);
 		auto &scratch0 = classification_pass.add_storage_texture_output(tagcat("shadow-scratch-0", tag), rg16f);
-		auto &denoise0_hist = classification_pass.add_history_input(tagcat("shadow-scratch-1", tag));
+		auto &scratch0_hist = classification_pass.add_history_input(tagcat("shadow-scratch-0", tag));
 		auto &trace = classification_pass.add_storage_read_only_input(tagcat("shadow-trace", tag));
 		auto &metadata = classification_pass.add_storage_output(tagcat("shadow-tile-metadata", tag), bufinfo);
 		auto &depth_hist_input = classification_pass.add_history_input(depth);
@@ -1106,7 +1106,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 			resources.depth = &graph.get_physical_texture_resource(depth_input);
 			resources.mv = &graph.get_physical_texture_resource(mv_input);
 			resources.normal = &graph.get_physical_texture_resource(normal_input);
-			resources.history = graph.get_physical_history_texture_resource(denoise0_hist);
+			resources.history = graph.get_physical_history_texture_resource(scratch0_hist);
 			resources.depth_history = graph.get_physical_history_texture_resource(depth_hist_input);
 			resources.raw_trace_buffer = &graph.get_physical_buffer_resource(trace);
 			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
@@ -1127,7 +1127,11 @@ void SceneViewerApplication::add_shadow_pass_rt(
 		auto &metadata = denoise_pass.add_storage_read_only_input(tagcat("shadow-tile-metadata", tag));
 		auto &scratch0 = denoise_pass.add_texture_input(tagcat("shadow-scratch-0", tag));
 		auto &scratch1 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-1", tag), rg16f);
+		auto &scratch2 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-2", tag), rg16f);
 		auto &output = denoise_pass.add_storage_texture_output(tagcat("shadow", tag), shadowmap_u8);
+
+		scratch1.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
+		scratch2.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
 
 		denoise_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
@@ -1138,6 +1142,7 @@ void SceneViewerApplication::add_shadow_pass_rt(
 			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
 			resources.scratch0 = &graph.get_physical_texture_resource(scratch0);
 			resources.scratch1 = &graph.get_physical_texture_resource(scratch1);
+			resources.scratch2 = &graph.get_physical_texture_resource(scratch2);
 			resources.output = &graph.get_physical_texture_resource(output);
 
 			SoftRTShadowsRenderer::filter_soft_shadows_rt(cmd, context, resources);

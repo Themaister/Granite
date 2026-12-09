@@ -1067,8 +1067,8 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	// Pass 1
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass1.spv");
-		cmd.set_texture(0, 3, *resources.scratch0);
-		cmd.set_storage_texture(0, 4, *resources.scratch1);
+		cmd.set_texture(0, 3, *resources.scratch1);
+		cmd.set_storage_texture(0, 4, *resources.scratch2);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}
 
@@ -1078,7 +1078,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	// Pass 2
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass2.spv");
-		cmd.set_texture(0, 3, *resources.scratch1);
+		cmd.set_texture(0, 3, *resources.scratch2);
 		cmd.set_storage_texture(0, 4, *resources.output);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}

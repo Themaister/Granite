@@ -1093,13 +1093,13 @@ void SoftRTShadowsRenderer::tile_classification_directional_shadows_rt(
 	cmd.set_texture(0, 0, *resources.depth);
 	cmd.set_texture(0, 1, *resources.mv);
 	cmd.set_texture(0, 2, *resources.normal);
-	cmd.set_texture(0, 3, *resources.history);
+	cmd.set_texture(0, 3, resources.history ? *resources.history : *resources.normal);
 	cmd.set_texture(0, 4, resources.depth_history ? *resources.depth_history : *resources.depth);
 	cmd.set_storage_buffer(0, 5, *resources.raw_trace_buffer);
 	cmd.set_storage_buffer(0, 6, *resources.tile_metadata);
 	cmd.set_storage_texture(0, 7, *resources.reprojection_results);
 	cmd.set_texture(0, 8, resources.moments_history ? *resources.moments_history : *resources.depth);
-	cmd.set_storage_texture(0, 9, *resources.moments_history);
+	cmd.set_storage_texture(0, 9, *resources.moments);
 	cmd.set_sampler(0, 10, StockSampler::LinearClamp);
 
 	struct UBO

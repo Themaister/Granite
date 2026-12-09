@@ -78,11 +78,10 @@ void main()
     // As maximum occluded length increases, the shadows get softer, with more noise. Account for this.
     // To avoid pumping artifacts where we falsely reject history, large maximum occluder sizes in the neighborhood
     // should increase the maximum variance we accept.
-    variance = max(variance, 0.05);
 
-    // At maximum variance, fully open the faucet.
-    float min_shadow = shadow_sum - 2.0 * variance;
-    float max_shadow = shadow_sum + 2.0 * variance;
+    float stddev = sqrt(variance);
+    float min_shadow = shadow_sum - stddev;
+    float max_shadow = shadow_sum + stddev;
 
     vec2 uv = vec2(global_coord) + 0.5;
     vec2 normalized_uv = uv * registers.inv_resolution;
@@ -114,7 +113,7 @@ void main()
             vec4 weights = clamp(1.0 - 20.0 * diffs, vec4(0.0), vec4(1.0));
             weights *= weights;
 
-            float temporal_strength = mix(10.0, 100.0, variance);
+            float temporal_strength = mix(10.0, 100.0, stddev);
 
             // Strong temporal persistence, relax it in motion.
             weights *= max(temporal_strength * (1.0 - length(mv) * 100.0), 1.0);

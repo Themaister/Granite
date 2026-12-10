@@ -1,0 +1,130 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+#include "../inc/meshlet_payload_constants.h"
+#include "../inc/meshlet_render_types.h"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
+layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
+layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4, scalar) readonly buffer Indices16
+{
+    u16vec3 data[];
+} indices16;
+
+struct TexturedAttr
+{
+    uint normal;
+    uint tangent;
+    vec2 uv;
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
+{
+    TexturedAttr data[];
+} attrs;
+
+layout(set = 0, binding = 6) uniform texture2D uBaseColor;
+layout(set = 0, binding = 7) uniform texture2D uNormal;
+layout(set = 0, binding = 8) uniform texture2D uPBR;
+layout(set = 0, binding = 9) uniform texture2D uDepth;
+
+layout(set = 0, binding = 10, rg32ui) writeonly uniform uimage2D uReservoir;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_pos;
+    vec3 camera_front;
+    vec3 environment_color; // TODO: Replace with cubemap.
+    vec2 inv_resolution;
+    uint seed;
+} registers;
+
+rayQueryEXT GLOBAL_RAY_QUERY;
+#include "rt_ray_query.h"
+
+// The random rays we pick are already weighted towards N, so the importance sampling terms should cancel out
+// the N-dot-L in lighting formula.
+// That way we compute l(x) / p(x) correctly.
+#define COSINE_HEMISPHERE_PRE_WEIGHTED
+#include "lighting.h"
+
+seed_t seed;
+
+#include "../inc/restir.h"
+
+void main()
+{
+    uvec2 global_coord = gl_GlobalInvocationID.xy;
+    seed = seed_t(global_coord, registers.seed);
+
+    vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
+    vec3 normal = normalize(texelFetch(uDepth, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
+    vec2 mr = texelFetch(uPBR, ivec2(global_coord), 0).xy;
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    Reservoir reservoir = init_reservoir();
+    float winning_p_hat = 0.0;
+
+    // Estimate p_hat as length of shaded color as others do.
+    const int M = 32;
+    for (int i = 0; i < M; i++)
+    {
+        vec3 dir = ray_query_sample_hemisphere(normal, seed);
+
+        vec3 light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                pos, registers.camera_pos, registers.camera_front, dir, registers.environment_color);
+
+        float p_hat = length(light);
+
+        // w = p_hat / p normally, but we don't have to normalize.
+        // The hemisphere sampling biases towards normal, and we discount for that in compute_lighting.
+
+        if (update_reservoir(reservoir, dir, p_hat, 1.0, seed))
+            winning_p_hat = p_hat;
+    }
+
+    if (is_reservoir_valid(reservoir))
+    {
+        // Do visibility once.
+        bool visible = ray_query_sample_shadow(pos + 0.002 * normal, reservoir.dir, 0.0, 1e6);
+
+        if (visible)
+            reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+        else
+            reservoir.W_y = 0.0;
+    }
+
+    uvec2 encoded = encode_reservoir(reservoir);
+    imageStore(uReservoir, ivec2(global_coord), uvec4(encoded, 0, 0));
+}

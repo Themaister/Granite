@@ -1,0 +1,87 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(set = 0, binding = 0) uniform utexture2D uOldReservoir;
+layout(set = 0, binding = 1, rg32ui) uniform uimage2D uReservoir;
+
+#include "../inc/restir.h"
+#include "lighting.h"
+
+layout(set = 0, binding = 2) uniform texture2D uBaseColor;
+layout(set = 0, binding = 3) uniform texture2D uNormal;
+layout(set = 0, binding = 4) uniform texture2D uPBR;
+layout(set = 0, binding = 5) uniform texture2D uDepth;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_pos;
+    vec3 camera_front;
+    vec3 environment_color; // TODO: Replace with cubemap.
+    vec2 inv_resolution;
+    uint seed;
+} registers;
+
+void main()
+{
+    uvec2 global_coord = gl_GlobalInvocationID.xy;
+    seed_t seed = seed_t(global_coord, registers.seed);
+
+    vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
+    vec3 normal = normalize(texelFetch(uDepth, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
+    vec2 mr = texelFetch(uPBR, ivec2(global_coord), 0).xy;
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    // No MVs yet.
+    ResolvedReservoir old = decode_reservoir(texelFetch(uOldReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+    ResolvedReservoir new = decode_reservoir(imageLoad(uReservoir, ivec2(gl_GlobalInvocationID.xy)).xy);
+
+    // Limit influence from old reservoir.
+    old.M = min(old.M, new.M * 20.0);
+
+    Reservoir reservoir = init_reservoir();
+
+    float winning_p_hat = 0.0;
+
+    if (is_reservoir_valid(old))
+    {
+        vec3 old_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                pos, registers.camera_pos, registers.camera_front, old.dir, registers.environment_color);
+        float old_p_hat = length(old_light);
+        if (update_reservoir(reservoir, old.dir, old_p_hat * old.W_y * old.M, old.M, seed))
+            winning_p_hat = old_p_hat;
+    }
+
+    // Could probably just fuse the temporal pass into init_ris_reservoir really ...
+    // But keep it this way for debugging for now.
+    if (is_reservoir_valid(new))
+    {
+        vec3 new_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                pos, registers.camera_pos, registers.camera_front, new.dir, registers.environment_color);
+        float new_p_hat = length(new_light);
+        if (update_reservoir(reservoir, new.dir, new_p_hat * new.W_y * new.M, new.M, seed))
+            winning_p_hat = new_p_hat;
+    }
+
+    if (is_reservoir_valid(reservoir))
+        reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+    else
+        reservoir.W_y = 0.0;
+
+    uvec2 enc = encode_reservoir(reservoir);
+    imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), uvec4(enc, 0, 0));
+}
+

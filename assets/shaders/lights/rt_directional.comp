@@ -14,8 +14,6 @@
 
 layout(local_size_x = 64) in;
 
-// This is only a test shader. The lighting model is obviously completely busted.
-
 layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
 layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
 layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];

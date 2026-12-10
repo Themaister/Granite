@@ -104,13 +104,11 @@ vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint fr
     return m * vec3(1, c, s);
 }
 
-vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3 pos, uint frame_seed)
+vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
     vec3 up = normal.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = normalize(cross(normal, up));
     up = cross(right, normal);
-
-    vec3 r = random3(pos, frame_seed);
 
     float angle = (r.x - 0.5) * 3.1415628 * 2.0;
     float cos_rotation = cos(angle);
@@ -118,37 +116,32 @@ vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3
 
     float radius_squared = r.y;
     float radius = sqrt(radius_squared);
+
+    // Importance sampled towards normal.
+    // The final incoming ambient light should scale by the PDF, so the terms should cancel.
+    mat3 tbn = mat3(right, up, normal);
+    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+}
+
+vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3 pos, uint frame_seed)
+{
+    vec3 r = random3(pos, frame_seed);
 
     // This seems to be up to taste.
     // Do we need to perturb this in a non-linear way perhaps?
     dist_01 = sqrt(r.z * 0.9999 + 0.0001);
 
-    // Importance sampled towards normal.
-    // The final incoming ambient light should scale by the PDF, so the terms should cancel.
-    mat3 tbn = mat3(right, up, normal);
-    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+    return ray_query_generate_hemisphere(normal, r.xy);
 }
 
 vec3 ray_query_sample_hemisphere(vec3 normal, vec3 pos, uint frame_seed)
 {
-    vec3 up = normal.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
-    vec3 right = normalize(cross(normal, up));
-    up = cross(right, normal);
-
-    vec2 r = random2(pos, frame_seed);
-
-    float angle = (r.x - 0.5) * 3.1415628 * 2.0;
-    float cos_rotation = cos(angle);
-    float sin_rotation = sin(angle);
-
-    float radius_squared = r.y;
-    float radius = sqrt(radius_squared);
-
-    // Importance sampled towards normal.
-    // The final incoming ambient light should scale by the PDF, so the terms should cancel.
-    mat3 tbn = mat3(right, up, normal);
-    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+    return ray_query_generate_hemisphere(normal, random2(pos, frame_seed));
 }
 
+vec3 ray_query_sample_hemisphere(vec3 normal, inout seed_t seed)
+{
+    return ray_query_generate_hemisphere(normal, random2_iterate(seed));
+}
 
 #endif

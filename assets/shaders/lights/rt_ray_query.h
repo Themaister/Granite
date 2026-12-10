@@ -146,7 +146,7 @@ vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3
     float radius = sqrt(radius_squared);
 
     // This seems to be up to taste.
-    // To we need to perturb this in a non-linear way perhaps?
+    // Do we need to perturb this in a non-linear way perhaps?
     dist_01 = sqrt(r.z * 0.99 + 0.01);
 
     // Importance sampled towards normal.

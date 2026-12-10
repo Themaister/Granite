@@ -68,6 +68,4 @@ void main()
 #ifdef VOLUMETRIC_DIFFUSE_FALLBACK
     FragColor += base_ambient * base_color_ambient.rgb * vec3(0.05);
 #endif
-
-    FragColor = vec3(base_ambient);
 }

@@ -1187,7 +1187,7 @@ void SoftRTShadowsRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &c
 	shadows_push.inv_resolution.y = 1.0f / float(depth.get_view_height());
 	shadows_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
 	shadows_push.num_tiles_x = (depth.get_view_width() + 7) / 8;
-	shadows_push.max_distance = 4.0f;
+	shadows_push.max_distance = 2.0f;
 	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
 
 	cmd.set_storage_buffer(0, 3, *indirect);

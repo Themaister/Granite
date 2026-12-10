@@ -377,28 +377,33 @@ void FSR2State::enqueue_prepare_render_pass(RenderGraph &graph_, TaskComposer &)
 	output_view = &graph_.get_physical_texture_resource(*output);
 }
 
-void FSR2State::setup(Vulkan::Device &device)
+void setup_fsr2_filesystem(Filesystem &fs)
 {
-	FfxErrorCode code;
-
-	if (GRANITE_FILESYSTEM()->get_protocols().find("fsr2") == GRANITE_FILESYSTEM()->get_protocols().end())
+	if (fs.get_protocols().find("fsr2") == fs.get_protocols().end())
 	{
 		auto self_dir = Path::basedir(Path::get_executable_path());
 		auto fsr2_dir = Path::join(self_dir, "fsr2");
 		FileStat s = {};
-		if (GRANITE_FILESYSTEM()->stat(fsr2_dir, s) && s.type == PathType::Directory)
+		if (fs.stat(fsr2_dir, s) && s.type == PathType::Directory)
 		{
 			LOGI("Setting up FSR2 shader path: %s.\n", fsr2_dir.c_str());
-			GRANITE_FILESYSTEM()->register_protocol("fsr2", std::make_unique<OSFilesystem>(fsr2_dir));
+			fs.register_protocol("fsr2", std::make_unique<OSFilesystem>(fsr2_dir));
 		}
 #ifdef GRANITE_FSR2_SHADER_DIR
 		else
 		{
 			LOGI("Setting up FSR2 shader path: %s.\n", GRANITE_FSR2_SHADER_DIR);
-			GRANITE_FILESYSTEM()->register_protocol("fsr2", std::make_unique<OSFilesystem>(GRANITE_FSR2_SHADER_DIR));
+			fs.register_protocol("fsr2", std::make_unique<OSFilesystem>(GRANITE_FSR2_SHADER_DIR));
 		}
 #endif
 	}
+}
+
+void FSR2State::setup(Vulkan::Device &device)
+{
+	FfxErrorCode code;
+
+	setup_fsr2_filesystem(*GRANITE_FILESYSTEM());
 
 	scratch = malloc(ffxFsr2GetScratchMemorySizeGranite());
 	code = ffxFsr2GetInterfaceGranite(&desc.callbacks, scratch, ffxFsr2GetScratchMemorySizeGranite());

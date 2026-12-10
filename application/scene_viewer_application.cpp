@@ -267,6 +267,9 @@ SceneViewerApplication::SceneViewerApplication(const std::string &path, const st
 	// TODO: Make it a config?
 	GRANITE_ASSET_MANAGER()->enable_ray_tracing();
 
+	// To make sure the shader manager can pick up the paths.
+	setup_fsr2_filesystem(*GRANITE_FILESYSTEM());
+
 	renderer_suite.set_default_renderers();
 	if (!renderer_suite.load_variant_cache("assets://renderer_suite_variants.json"))
 		renderer_suite.load_variant_cache("cache://renderer_suite_variants.json");

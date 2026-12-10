@@ -113,9 +113,6 @@ protected:
 	void add_shadow_pass(Vulkan::Device &device, const std::string &tag);
 	void add_shadow_pass_fallback(Vulkan::Device &device, const std::string &tag);
 
-	void add_shadow_pass_rt(Vulkan::Device &device, const std::string &tag,
-	                        const std::string &depth, const std::string &normal, const std::string &mv);
-
 	std::vector<RecordedCamera> recorded_cameras;
 
 	std::string get_name() override;

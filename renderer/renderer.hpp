@@ -33,6 +33,8 @@ class LightClusterer;
 class RenderQueue;
 struct LightingParameters;
 class Frustum;
+class RenderGraph;
+class Scene;
 
 struct MDICall
 {
@@ -242,6 +244,11 @@ public:
 class SoftRTShadowsRenderer
 {
 public:
+	static void add_directional_shadows_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
+	                                            const std::string &tag,
+	                                            const std::string &depth, const std::string &normal,
+	                                            const std::string &mv);
+
 	static void render_directional_shadows_rt(
 		Vulkan::CommandBuffer &cmd, const RenderContext &context,
 		const Vulkan::Buffer &output, const Vulkan::ImageView &depth);

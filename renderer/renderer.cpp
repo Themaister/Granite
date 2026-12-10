@@ -1201,6 +1201,121 @@ void SoftRTShadowsRenderer::render_directional_shadows_rt(
 	cmd.enable_subgroup_size_control(false);
 }
 
+static inline std::string tagcat(const std::string &a, const std::string &b)
+{
+	return a + "-" + b;
+}
+
+void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
+		RenderGraph &graph, Scene &scene, RenderContext &context,
+		const std::string &tag, const std::string &depth, const std::string &normal,
+		const std::string &mv)
+{
+	AttachmentInfo shadowmap_u8;
+	shadowmap_u8.format = VK_FORMAT_R8_UNORM;
+	shadowmap_u8.size_class = InputRelative;
+	shadowmap_u8.size_relative_name = depth;
+
+	AttachmentInfo rg16f;
+	rg16f.format = VK_FORMAT_R16G16_SFLOAT;
+	rg16f.size_class = InputRelative;
+	rg16f.size_relative_name = depth;
+
+	AttachmentInfo b10r11g11f;
+	b10r11g11f.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+	b10r11g11f.size_class = InputRelative;
+	b10r11g11f.size_relative_name = depth;
+
+	BufferInfo bufinfo = {};
+
+	// Raw trace, 1 ray per pixel.
+	{
+		auto &trace_pass = graph.add_pass(tagcat("shadow-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &depth_input = trace_pass.add_texture_input(depth);
+
+		auto depth_dim = graph.get_resource_dimensions(depth_input);
+		uint32_t num_tiles = (depth_dim.width + 7) / 8;
+		num_tiles *= (depth_dim.height + 7) / 8;
+		num_tiles *= 2;
+
+		bufinfo.size = num_tiles * sizeof(uint32_t);
+		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		auto &output = trace_pass.add_storage_output(tagcat("shadow-trace", tag), bufinfo);
+
+		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			auto &out_buffer = graph.get_physical_buffer_resource(output);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			render_directional_shadows_rt(cmd, context, out_buffer, depth_view);
+		});
+
+		scene.add_render_pass_dependencies(graph, trace_pass,
+		                                   RenderPassCreator::GEOMETRY_BIT |
+		                                   RenderPassCreator::MATERIAL_BIT);
+	}
+
+	// FFX tile classification pass.
+	{
+		auto &classification_pass = graph.add_pass(tagcat("shadow-reprojected", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &depth_input = classification_pass.add_texture_input(depth);
+		auto &mv_input = classification_pass.add_texture_input(mv);
+		auto &normal_input = classification_pass.add_texture_input(normal);
+		auto &scratch0 = classification_pass.add_storage_texture_output(tagcat("shadow-scratch-0", tag), rg16f);
+		auto &scratch1_hist = classification_pass.add_history_input(tagcat("shadow-scratch-1", tag));
+		auto &trace = classification_pass.add_storage_read_only_input(tagcat("shadow-trace", tag));
+		auto &metadata = classification_pass.add_storage_output(tagcat("shadow-tile-metadata", tag), bufinfo);
+		auto &depth_hist_input = classification_pass.add_history_input(depth);
+		auto &moments = classification_pass.add_storage_texture_output(tagcat("shadow-moments", tag), b10r11g11f);
+		auto &moments_hist = classification_pass.add_history_input(tagcat("shadow-moments", tag));
+
+		classification_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			TileClassificationResources resources = {};
+
+			resources.depth = &graph.get_physical_texture_resource(depth_input);
+			resources.mv = &graph.get_physical_texture_resource(mv_input);
+			resources.normal = &graph.get_physical_texture_resource(normal_input);
+			resources.history = graph.get_physical_history_texture_resource(scratch1_hist);
+			resources.depth_history = graph.get_physical_history_texture_resource(depth_hist_input);
+			resources.raw_trace_buffer = &graph.get_physical_buffer_resource(trace);
+			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
+			resources.reprojection_results = &graph.get_physical_texture_resource(scratch0);
+			resources.moments = &graph.get_physical_texture_resource(moments);
+			resources.moments_history = graph.get_physical_history_texture_resource(moments_hist);
+
+			tile_classification_directional_shadows_rt(cmd, context, resources);
+		});
+	}
+
+	// Denoise
+	{
+		auto &denoise_pass = graph.add_pass(tagcat("shadow-denoised", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &depth_input = denoise_pass.add_texture_input(depth);
+		auto &normal_input = denoise_pass.add_texture_input(normal);
+		auto &metadata = denoise_pass.add_storage_read_only_input(tagcat("shadow-tile-metadata", tag));
+		auto &scratch0 = denoise_pass.add_texture_input(tagcat("shadow-scratch-0", tag));
+		auto &scratch1 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-1", tag), rg16f);
+		auto &output = denoise_pass.add_storage_texture_output(tagcat("shadow", tag), shadowmap_u8);
+
+		denoise_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			FilterResources resources = {};
+
+			resources.depth = &graph.get_physical_texture_resource(depth_input);
+			resources.normal = &graph.get_physical_texture_resource(normal_input);
+			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
+			resources.scratch0 = &graph.get_physical_texture_resource(scratch0);
+			resources.scratch1 = &graph.get_physical_texture_resource(scratch1);
+			resources.output = &graph.get_physical_texture_resource(output);
+
+			filter_soft_shadows_rt(cmd, context, resources);
+		});
+	}
+}
+
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,
                                          Renderer::RendererOptionFlags flags)
 {

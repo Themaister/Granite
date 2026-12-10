@@ -84,33 +84,7 @@ vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_i
     return textureLod(nonuniformEXT(sampler2D(GLOBAL_IMAGES[tex_index], GLOBAL_SAMPLERS[samp_index])), uv, 0.0).rgb;
 }
 
-// From: https://www.shadertoy.com/view/XlXcW4 with slight modifications.
-const uint NOISE_PRIME = 1103515245u;
-
-// Random value in [0, 1) range.
-vec2 random2(vec3 coord, uint frame_seed)
-{
-    uvec3 seed = floatBitsToUint(coord);
-    seed.x ^= frame_seed * NOISE_PRIME;
-
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    return ldexp(vec2(bitfieldExtract(seed.x, 0, 16), bitfieldExtract(seed.x, 16, 16)), ivec2(-16));
-}
-
-vec3 random3(vec3 coord, uint frame_seed)
-{
-    uvec3 seed = floatBitsToUint(coord);
-    seed.x ^= frame_seed * NOISE_PRIME;
-
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    seed = ((seed >> 8u) ^ seed.yzx) * NOISE_PRIME;
-    return ldexp(vec3(bitfieldExtract(seed.x, 0, 16),
-                      bitfieldExtract(seed.x, 16, 16),
-                      bitfieldExtract(seed.y, 0, 16)), ivec3(-16));
-}
+#include "../inc/random.h"
 
 // Slight perturbation, used for soft sun shadows since the sun is not an infinitely small point.
 vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint frame_seed)
@@ -147,7 +121,7 @@ vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3
 
     // This seems to be up to taste.
     // Do we need to perturb this in a non-linear way perhaps?
-    dist_01 = sqrt(r.z * 0.99 + 0.01);
+    dist_01 = sqrt(r.z * 0.9999 + 0.0001);
 
     // Importance sampled towards normal.
     // The final incoming ambient light should scale by the PDF, so the terms should cancel.

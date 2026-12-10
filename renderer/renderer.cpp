@@ -1642,7 +1642,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 
-#if 0
+#if 1
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	if (tlas)
 	{
@@ -1654,32 +1654,32 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 
 		auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
 		auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
-		auto *position = cmd.get_device().get_resource_manager().get_position_buffer();
 		auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
 
-		struct ReflectionsPush
+		struct EnvironmentPush
 		{
 			alignas(16) vec4 inv_view_proj_col2;
 			alignas(16) vec3 camera_pos;
-			alignas(16) vec3 sun_direction;
-			alignas(16) vec3 sun_color;
-		} reflections_push = {};
+			alignas(16) vec3 camera_front;
+			alignas(16) vec3 environment_color;
+			uint32_t frame_seed;
+		} environment_push = {};
 
-		reflections_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
-		reflections_push.camera_pos = context.get_render_parameters().camera_position;
-		reflections_push.sun_direction = context.get_lighting_parameters()->directional.direction;
-		reflections_push.sun_color = context.get_lighting_parameters()->directional.color;
-		cmd.push_constants(&reflections_push, 0, sizeof(reflections_push));
+		environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
+		environment_push.camera_pos = context.get_render_parameters().camera_position;
+		environment_push.camera_front = context.get_render_parameters().camera_front;
+		environment_push.environment_color = vec3(3, 4, 5);
+		environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
+		cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 
-		if (indirect && index && position && attribute)
+		if (indirect && index && attribute)
 		{
 			cmd.set_storage_buffer(3, 4, *indirect);
 			cmd.set_storage_buffer(3, 5, *index);
-			cmd.set_storage_buffer(3, 6, *position);
-			cmd.set_storage_buffer(3, 7, *attribute);
+			cmd.set_storage_buffer(3, 6, *attribute);
 
 			cmd.set_program("builtin://shaders/lights/directional.vert",
-							"builtin://shaders/lights/rt_reflection.frag");
+							"builtin://shaders/lights/rt_environment.frag");
 
 			CommandBufferUtil::draw_fullscreen_quad(cmd);
 		}

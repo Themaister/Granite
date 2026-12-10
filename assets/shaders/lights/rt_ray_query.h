@@ -155,4 +155,26 @@ vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3
     return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
 }
 
+vec3 ray_query_sample_hemisphere(vec3 normal, vec3 pos, uint frame_seed)
+{
+    vec3 up = normal.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 right = normalize(cross(normal, up));
+    up = cross(right, normal);
+
+    vec2 r = random2(pos, frame_seed);
+
+    float angle = (r.x - 0.5) * 3.1415628 * 2.0;
+    float cos_rotation = cos(angle);
+    float sin_rotation = sin(angle);
+
+    float radius_squared = r.y;
+    float radius = sqrt(radius_squared);
+
+    // Importance sampled towards normal.
+    // The final incoming ambient light should scale by the PDF, so the terms should cancel.
+    mat3 tbn = mat3(right, up, normal);
+    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+}
+
+
 #endif

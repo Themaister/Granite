@@ -34,11 +34,6 @@ layout(set = 3, binding = 5, scalar) readonly buffer Indices16
     u16vec3 data[];
 } indices16;
 
-layout(set = 3, binding = 6, scalar) readonly buffer Positions
-{
-    vec3 data[];
-} positions;
-
 struct TexturedAttr
 {
     uint normal;
@@ -46,13 +41,18 @@ struct TexturedAttr
     vec2 uv;
 };
 
-layout(set = 3, binding = 7, std430) readonly buffer TexturedAttrs
+layout(set = 3, binding = 6, std430) readonly buffer TexturedAttrs
 {
     TexturedAttr data[];
 } attrs;
 
 rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
+
+// The random rays we pick are already weighted towards N, so the importance sampling terms should cancel out
+// the N-dot-L in lighting formula.
+#define COSINE_HEMISPHERE_PRE_WEIGHTED
+#include "lighting.h"
 
 layout(input_attachment_index = 0, set = 3, binding = 0) uniform mediump subpassInput BaseColor;
 layout(input_attachment_index = 1, set = 3, binding = 1) uniform mediump subpassInput Normal;
@@ -66,28 +66,52 @@ layout(std430, push_constant) uniform Registers
 {
     vec4 inverse_view_projection_col2;
     vec3 camera_pos;
-    vec3 sun_direction;
-    vec3 sun_color;
+    vec3 camera_front;
+    vec3 environment_color; // Replace with cubemap.
+    uint frame_seed;
 } registers;
 
 void main()
 {
     float depth = subpassLoad(Depth).x;
-    //mediump vec2 mr = subpassLoad(PBR).xy;
-    //mediump vec4 base_color_ambient = subpassLoad(BaseColor);
-    mediump vec3 N = subpassLoad(Normal).xyz * 2.0 - 1.0;
+    mediump vec2 mr = subpassLoad(PBR).xy;
+    mediump vec4 base_color_ambient = subpassLoad(BaseColor);
+    mediump vec3 N = normalize(subpassLoad(Normal).xyz * 2.0 - 1.0);
 
     // Reconstruct positions.
     vec4 clip = vClip + depth * registers.inverse_view_projection_col2;
     vec3 pos = clip.xyz / clip.w;
 
-    // Very basic reflection setup for testing purposes.
-    vec3 dir = normalize(reflect(normalize(pos - registers.camera_pos), N));
+    pos += 0.001 * N;
+    mediump vec3 light = vec3(0.0);
 
-    // Don't allow any alpha blended materials here.
+    const int SAMPLES = 10;
+
+    for (int i = 0; i < SAMPLES; i++)
+    {
+        // It should be possible to use ReSTIR here to pick a more suitable ray direction?
+        vec3 dir = ray_query_sample_hemisphere(N, pos, registers.frame_seed + i * 2314243234);
+
+        bool in_light = ray_query_sample_shadow(pos, dir, 0.0, 1e6);
+
+        if (in_light)
+        {
+            light += compute_lighting(base_color_ambient.rgb, N, mr.x, mr.y, 1.0, 1.0,
+                    pos, registers.camera_pos, registers.camera_front, dir, registers.environment_color);
+        }
+    }
+
+    light /= float(SAMPLES);
+
+    FragColor = light;
+
+#if 0
     rayQueryInitializeEXT(GLOBAL_RAY_QUERY, GLOBAL_RTAS, gl_RayFlagsSkipAABBEXT,
             0x8 | 0x1 | 0x2, pos, 0.001, dir, 10000000.0);
     ray_query_iterate_until_completion();
+
+    // Very basic reflection setup for testing purposes.
+    vec3 dir = normalize(reflect(normalize(pos - registers.camera_pos), N));
 
     // we could probably store primitive reference here and resolve the shading later.
     if (rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) != gl_RayQueryCommittedIntersectionNoneEXT)
@@ -135,4 +159,5 @@ void main()
         // This should already be handled by IBL somehow?
         FragColor = vec3(0.0);
     }
+#endif
 }

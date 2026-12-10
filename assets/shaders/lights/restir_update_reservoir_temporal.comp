@@ -11,6 +11,8 @@ layout(set = 0, binding = 0) uniform utexture2D uOldReservoir;
 layout(set = 0, binding = 1, rg32ui) uniform uimage2D uReservoir;
 
 #include "../inc/restir.h"
+
+// Don't do cosine weighting here. We don't have a biased p(x) distribution anymore that we need to cancel out.
 #include "lighting.h"
 
 layout(set = 0, binding = 2) uniform texture2D uBaseColor;
@@ -61,6 +63,8 @@ void main()
         vec3 old_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
                 pos, registers.camera_pos, registers.camera_front, old.dir, registers.environment_color);
         float old_p_hat = length(old_light);
+
+        // The scaling factors re-weight the sample for the new pixel.
         if (update_reservoir(reservoir, old.dir, old_p_hat * old.W_y * old.M, old.M, seed))
             winning_p_hat = old_p_hat;
     }
@@ -72,6 +76,8 @@ void main()
         vec3 new_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
                 pos, registers.camera_pos, registers.camera_front, new.dir, registers.environment_color);
         float new_p_hat = length(new_light);
+
+        // The scaling factors re-weight the sample for the new pixel.
         if (update_reservoir(reservoir, new.dir, new_p_hat * new.W_y * new.M, new.M, seed))
             winning_p_hat = new_p_hat;
     }

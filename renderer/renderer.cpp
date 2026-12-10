@@ -1643,45 +1643,53 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	}
 
 #if 1
-	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
-	if (tlas)
+	if (light.environment_integral_reservoir)
 	{
-		// Testing only for now.
-		GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
-		cmd.set_rtas(2, 0, *tlas);
-		cmd.set_sampler(2, 1, StockSampler::LinearWrap);
-		cmd.set_sampler(2, 2, StockSampler::LinearClamp);
 
-		auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
-		auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
-		auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
-
-		struct EnvironmentPush
+	}
+	else
+	{
+		// Direct sampling. Only really useful for debugging.
+		const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
+		if (tlas)
 		{
-			alignas(16) vec4 inv_view_proj_col2;
-			alignas(16) vec3 camera_pos;
-			alignas(16) vec3 camera_front;
-			alignas(16) vec3 environment_color;
-			uint32_t frame_seed;
-		} environment_push = {};
+			// Testing only for now.
+			GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+			cmd.set_rtas(2, 0, *tlas);
+			cmd.set_sampler(2, 1, StockSampler::LinearWrap);
+			cmd.set_sampler(2, 2, StockSampler::LinearClamp);
 
-		environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
-		environment_push.camera_pos = context.get_render_parameters().camera_position;
-		environment_push.camera_front = context.get_render_parameters().camera_front;
-		environment_push.environment_color = vec3(3, 4, 5);
-		environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
-		cmd.push_constants(&environment_push, 0, sizeof(environment_push));
+			auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+			auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+			auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
 
-		if (indirect && index && attribute)
-		{
-			cmd.set_storage_buffer(3, 4, *indirect);
-			cmd.set_storage_buffer(3, 5, *index);
-			cmd.set_storage_buffer(3, 6, *attribute);
+			struct EnvironmentPush
+			{
+				alignas(16) vec4 inv_view_proj_col2;
+				alignas(16) vec3 camera_pos;
+				alignas(16) vec3 camera_front;
+				alignas(16) vec3 environment_color;
+				uint32_t frame_seed;
+			} environment_push = {};
 
-			cmd.set_program("builtin://shaders/lights/directional.vert",
-							"builtin://shaders/lights/rt_environment.frag");
+			environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
+			environment_push.camera_pos = context.get_render_parameters().camera_position;
+			environment_push.camera_front = context.get_render_parameters().camera_front;
+			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
+			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 
-			CommandBufferUtil::draw_fullscreen_quad(cmd);
+			if (indirect && index && attribute)
+			{
+				cmd.set_storage_buffer(3, 4, *indirect);
+				cmd.set_storage_buffer(3, 5, *index);
+				cmd.set_storage_buffer(3, 6, *attribute);
+
+				cmd.set_program("builtin://shaders/lights/directional.vert",
+								"builtin://shaders/lights/rt_environment.frag");
+
+				CommandBufferUtil::draw_fullscreen_quad(cmd);
+			}
 		}
 	}
 #endif

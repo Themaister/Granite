@@ -1038,7 +1038,8 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	cmd.set_texture(0, 1, *resources.normal);
 	cmd.set_storage_buffer(0, 2, *resources.tile_metadata);
 
-	// The output of the first denoiser pass is fed back to tile classification pass.
+	// The output of the first denoiser pass is supposed to be fed back to tile classification pass.
+	// However, it seems to work a bit better for me to not do that.
 	cmd.set_texture(0, 3, *resources.scratch0);
 	cmd.set_storage_texture(0, 4, *resources.scratch1);
 
@@ -1068,7 +1069,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass1.spv");
 		cmd.set_texture(0, 3, *resources.scratch1);
-		cmd.set_storage_texture(0, 4, *resources.scratch0);
+		cmd.set_storage_texture(0, 4, *resources.scratch2);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}
 
@@ -1078,7 +1079,7 @@ void SoftRTShadowsRenderer::filter_soft_shadows_rt(
 	// Pass 2
 	{
 		cmd.set_program("builtin://shaders/post/ffx-shadow-denoiser/filter_soft_shadows_pass2.spv");
-		cmd.set_texture(0, 3, *resources.scratch0);
+		cmd.set_texture(0, 3, *resources.scratch2);
 		cmd.set_storage_texture(0, 4, *resources.output);
 		cmd.dispatch((resources.output->get_view_width() + 7) / 8, (resources.output->get_view_height() + 7) / 8, 1);
 	}
@@ -1263,7 +1264,7 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 		auto &mv_input = classification_pass.add_texture_input(mv);
 		auto &normal_input = classification_pass.add_texture_input(normal);
 		auto &scratch0 = classification_pass.add_storage_texture_output(tagcat("shadow-scratch-0", tag), rg16f);
-		auto &scratch1_hist = classification_pass.add_history_input(tagcat("shadow-scratch-1", tag));
+		auto &scratch0_hist = classification_pass.add_history_input(tagcat("shadow-scratch-0", tag));
 		auto &trace = classification_pass.add_storage_read_only_input(tagcat("shadow-trace", tag));
 		auto &metadata = classification_pass.add_storage_output(tagcat("shadow-tile-metadata", tag), bufinfo);
 		auto &depth_hist_input = classification_pass.add_history_input(depth);
@@ -1277,7 +1278,7 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 			resources.depth = &graph.get_physical_texture_resource(depth_input);
 			resources.mv = &graph.get_physical_texture_resource(mv_input);
 			resources.normal = &graph.get_physical_texture_resource(normal_input);
-			resources.history = graph.get_physical_history_texture_resource(scratch1_hist);
+			resources.history = graph.get_physical_history_texture_resource(scratch0_hist);
 			resources.depth_history = graph.get_physical_history_texture_resource(depth_hist_input);
 			resources.raw_trace_buffer = &graph.get_physical_buffer_resource(trace);
 			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
@@ -1298,7 +1299,11 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 		auto &metadata = denoise_pass.add_storage_read_only_input(tagcat("shadow-tile-metadata", tag));
 		auto &scratch0 = denoise_pass.add_texture_input(tagcat("shadow-scratch-0", tag));
 		auto &scratch1 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-1", tag), rg16f);
+		auto &scratch2 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-2", tag), rg16f);
 		auto &output = denoise_pass.add_storage_texture_output(tagcat("shadow", tag), shadowmap_u8);
+
+		scratch1.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
+		scratch2.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
 
 		denoise_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
@@ -1309,6 +1314,7 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 			resources.tile_metadata = &graph.get_physical_buffer_resource(metadata);
 			resources.scratch0 = &graph.get_physical_texture_resource(scratch0);
 			resources.scratch1 = &graph.get_physical_texture_resource(scratch1);
+			resources.scratch2 = &graph.get_physical_texture_resource(scratch2);
 			resources.output = &graph.get_physical_texture_resource(output);
 
 			filter_soft_shadows_rt(cmd, context, resources);

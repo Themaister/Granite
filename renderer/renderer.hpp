@@ -278,6 +278,7 @@ public:
 		const Vulkan::Buffer *tile_metadata;
 		const Vulkan::ImageView *scratch0;
 		const Vulkan::ImageView *scratch1;
+		const Vulkan::ImageView *scratch2;
 		const Vulkan::ImageView *output;
 	};
 

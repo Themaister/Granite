@@ -245,13 +245,30 @@ class SoftRTShadowsRenderer
 {
 public:
 	static void add_directional_shadows_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
-	                                            const std::string &tag,
+	                                            const std::string &output,
 	                                            const std::string &depth, const std::string &normal,
 	                                            const std::string &mv);
 
-	static void render_directional_shadows_rt(
-		Vulkan::CommandBuffer &cmd, const RenderContext &context,
-		const Vulkan::Buffer &output, const Vulkan::ImageView &depth);
+	static void add_ambient_occlusion_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
+	                                          const std::string &output,
+	                                          const std::string &depth, const std::string &normal,
+	                                          const std::string &mv);
+
+private:
+
+	static void render_directional_shadows_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
+	                                          const Vulkan::Buffer &output, const Vulkan::ImageView &depth);
+
+	static void render_ambient_occlusion_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
+	                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
+	                                        const Vulkan::ImageView &normal);
+
+	static void add_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                const std::string &tag,
+	                                const std::string &output,
+	                                const std::string &binary_result_buffer,
+	                                const std::string &depth, const std::string &normal,
+	                                const std::string &mv);
 
 	struct TileClassificationResources
 	{

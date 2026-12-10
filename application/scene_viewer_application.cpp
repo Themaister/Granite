@@ -950,9 +950,19 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		gbuffer.set_render_pass_interface(std::move(renderer));
 	}
 
-	if (config.ssao)
+	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
 	{
-		setup_ffx_cacao(graph, context, tagcat("ssao-output", tag), tagcat("depth-transient", tag),
+		SoftRTShadowsRenderer::add_ambient_occlusion_pass_rt(graph, scene_loader.get_scene(), context,
+		                                                     tagcat("ssao-output", tag),
+		                                                     tagcat("depth-transient", "main"),
+		                                                     tagcat("normal", "main"),
+		                                                     tagcat("mv", "main"));
+	}
+	else if (config.ssao)
+	{
+		setup_ffx_cacao(graph, context,
+		                tagcat("ssao-output", tag),
+		                tagcat("depth-transient", tag),
 		                tagcat("normal", tag));
 	}
 
@@ -1201,7 +1211,7 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 		if (swap.get_device().get_resource_manager().get_ray_tracing())
 		{
 			SoftRTShadowsRenderer::add_directional_shadows_pass_rt(graph, scene_loader.get_scene(), context,
-			                                                       "main", "depth-transient-main", "normal-main",
+			                                                       "shadow-main", "depth-transient-main", "normal-main",
 			                                                       "mv-main");
 		}
 		else

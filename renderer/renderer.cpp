@@ -1146,6 +1146,63 @@ void SoftRTShadowsRenderer::tile_classification_directional_shadows_rt(
 	cmd.enable_subgroup_size_control(false);
 }
 
+void SoftRTShadowsRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
+                                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
+                                                        const Vulkan::ImageView &normal)
+{
+	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
+	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+	auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+	auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
+
+	if (!tlas || !indirect || !index || !attribute)
+	{
+		cmd.barrier(VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0,
+					VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+		cmd.fill_buffer(output, 0);
+		cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+					VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
+		return;
+	}
+
+	cmd.set_program("builtin://shaders/lights/rt_ambient.comp");
+
+	// Testing only for now. Use basic RT shadows instead of the shadow maps.
+	GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+	cmd.set_rtas(0, 0, *tlas);
+	cmd.set_sampler(0, 1, StockSampler::LinearWrap);
+	cmd.set_sampler(0, 2, StockSampler::LinearClamp);
+
+	struct ShadowsPush
+	{
+		mat4 inv_view_projection;
+		alignas(8) vec2 inv_resolution;
+		uint32_t seed;
+		uint32_t num_tiles_x;
+		float max_distance;
+	} shadows_push = {};
+
+	shadows_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+	shadows_push.inv_resolution.x = 1.0f / float(depth.get_view_width());
+	shadows_push.inv_resolution.y = 1.0f / float(depth.get_view_height());
+	shadows_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+	shadows_push.num_tiles_x = (depth.get_view_width() + 7) / 8;
+	shadows_push.max_distance = 4.0f;
+	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
+
+	cmd.set_storage_buffer(0, 3, *indirect);
+	cmd.set_storage_buffer(0, 4, *index);
+	cmd.set_storage_buffer(0, 5, *attribute);
+	cmd.set_texture(0, 6, depth);
+	cmd.set_texture(0, 7, normal);
+	cmd.set_storage_buffer(0, 8, output);
+
+	cmd.enable_subgroup_size_control(true);
+	cmd.set_subgroup_size_log2(true, 2, 6);
+	cmd.dispatch((depth.get_view_width() + 7) / 8, (depth.get_view_height() + 7) / 8, 1);
+	cmd.enable_subgroup_size_control(false);
+}
+
 void SoftRTShadowsRenderer::render_directional_shadows_rt(
 		CommandBuffer &cmd, const RenderContext &context, const Vulkan::Buffer &output,
 		const Vulkan::ImageView &depth)
@@ -1207,10 +1264,12 @@ static inline std::string tagcat(const std::string &a, const std::string &b)
 	return a + "-" + b;
 }
 
-void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
-		RenderGraph &graph, Scene &scene, RenderContext &context,
-		const std::string &tag, const std::string &depth, const std::string &normal,
-		const std::string &mv)
+void SoftRTShadowsRenderer::add_denoiser_passes(RenderGraph &graph, RenderContext &context,
+                                                const std::string &tag,
+                                                const std::string &output,
+                                                const std::string &binary_result_buffer,
+                                                const std::string &depth, const std::string &normal,
+                                                const std::string &mv)
 {
 	AttachmentInfo shadowmap_u8;
 	shadowmap_u8.format = VK_FORMAT_R8_UNORM;
@@ -1229,11 +1288,11 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 
 	BufferInfo bufinfo = {};
 
-	// Raw trace, 1 ray per pixel.
+	// FFX tile classification pass.
 	{
-		auto &trace_pass = graph.add_pass(tagcat("shadow-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		auto &classification_pass = graph.add_pass(tagcat("shadow-reprojected", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
 
-		auto &depth_input = trace_pass.add_texture_input(depth);
+		auto &depth_input = classification_pass.add_texture_input(depth);
 
 		auto depth_dim = graph.get_resource_dimensions(depth_input);
 		uint32_t num_tiles = (depth_dim.width + 7) / 8;
@@ -1242,30 +1301,12 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 
 		bufinfo.size = num_tiles * sizeof(uint32_t);
 		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
-		auto &output = trace_pass.add_storage_output(tagcat("shadow-trace", tag), bufinfo);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
-		{
-			auto &out_buffer = graph.get_physical_buffer_resource(output);
-			auto &depth_view = graph.get_physical_texture_resource(depth_input);
-			render_directional_shadows_rt(cmd, context, out_buffer, depth_view);
-		});
-
-		scene.add_render_pass_dependencies(graph, trace_pass,
-		                                   RenderPassCreator::GEOMETRY_BIT |
-		                                   RenderPassCreator::MATERIAL_BIT);
-	}
-
-	// FFX tile classification pass.
-	{
-		auto &classification_pass = graph.add_pass(tagcat("shadow-reprojected", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
-
-		auto &depth_input = classification_pass.add_texture_input(depth);
 		auto &mv_input = classification_pass.add_texture_input(mv);
 		auto &normal_input = classification_pass.add_texture_input(normal);
 		auto &scratch0 = classification_pass.add_storage_texture_output(tagcat("shadow-scratch-0", tag), rg16f);
 		auto &scratch0_hist = classification_pass.add_history_input(tagcat("shadow-scratch-0", tag));
-		auto &trace = classification_pass.add_storage_read_only_input(tagcat("shadow-trace", tag));
+		auto &trace = classification_pass.add_storage_read_only_input(binary_result_buffer);
 		auto &metadata = classification_pass.add_storage_output(tagcat("shadow-tile-metadata", tag), bufinfo);
 		auto &depth_hist_input = classification_pass.add_history_input(depth);
 		auto &moments = classification_pass.add_storage_texture_output(tagcat("shadow-moments", tag), b10r11g11f);
@@ -1300,7 +1341,7 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 		auto &scratch0 = denoise_pass.add_texture_input(tagcat("shadow-scratch-0", tag));
 		auto &scratch1 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-1", tag), rg16f);
 		auto &scratch2 = denoise_pass.add_storage_texture_output(tagcat("shadow-scratch-2", tag), rg16f);
-		auto &output = denoise_pass.add_storage_texture_output(tagcat("shadow", tag), shadowmap_u8);
+		auto &output_tex = denoise_pass.add_storage_texture_output(output, shadowmap_u8);
 
 		scratch1.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
 		scratch2.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
@@ -1315,11 +1356,87 @@ void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
 			resources.scratch0 = &graph.get_physical_texture_resource(scratch0);
 			resources.scratch1 = &graph.get_physical_texture_resource(scratch1);
 			resources.scratch2 = &graph.get_physical_texture_resource(scratch2);
-			resources.output = &graph.get_physical_texture_resource(output);
+			resources.output = &graph.get_physical_texture_resource(output_tex);
 
 			filter_soft_shadows_rt(cmd, context, resources);
 		});
 	}
+}
+
+void SoftRTShadowsRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
+                                                          const std::string &output,
+                                                          const std::string &depth, const std::string &normal,
+                                                          const std::string &mv)
+{
+	BufferInfo bufinfo = {};
+
+	// Raw trace, 1 ray per pixel.
+	{
+		auto &trace_pass = graph.add_pass("ao-trace", RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		auto &depth_input = trace_pass.add_texture_input(depth);
+		auto &normal_input = trace_pass.add_texture_input(normal);
+
+		auto depth_dim = graph.get_resource_dimensions(depth_input);
+		uint32_t num_tiles = (depth_dim.width + 7) / 8;
+		num_tiles *= (depth_dim.height + 7) / 8;
+		num_tiles *= 2;
+
+		bufinfo.size = num_tiles * sizeof(uint32_t);
+		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		auto &trace = trace_pass.add_storage_output("ao-trace", bufinfo);
+
+		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			auto &out_buffer = graph.get_physical_buffer_resource(trace);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			auto &normal_view = graph.get_physical_texture_resource(normal_input);
+			render_ambient_occlusion_rt(cmd, context, out_buffer, depth_view, normal_view);
+		});
+
+		scene.add_render_pass_dependencies(graph, trace_pass,
+										   RenderPassCreator::GEOMETRY_BIT |
+										   RenderPassCreator::MATERIAL_BIT);
+	}
+
+	add_denoiser_passes(graph, context, "ao", output, "ao-trace", depth, normal, mv);
+}
+
+void SoftRTShadowsRenderer::add_directional_shadows_pass_rt(
+		RenderGraph &graph, Scene &scene, RenderContext &context,
+		const std::string &output,
+		const std::string &depth, const std::string &normal,
+		const std::string &mv)
+{
+	BufferInfo bufinfo = {};
+
+	// Raw trace, 1 ray per pixel.
+	{
+		auto &trace_pass = graph.add_pass("shadow-trace", RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &depth_input = trace_pass.add_texture_input(depth);
+
+		auto depth_dim = graph.get_resource_dimensions(depth_input);
+		uint32_t num_tiles = (depth_dim.width + 7) / 8;
+		num_tiles *= (depth_dim.height + 7) / 8;
+		num_tiles *= 2;
+
+		bufinfo.size = num_tiles * sizeof(uint32_t);
+		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+		auto &output_buf = trace_pass.add_storage_output("shadow-trace", bufinfo);
+
+		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			auto &out_buffer = graph.get_physical_buffer_resource(output_buf);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			render_directional_shadows_rt(cmd, context, out_buffer, depth_view);
+		});
+
+		scene.add_render_pass_dependencies(graph, trace_pass,
+		                                   RenderPassCreator::GEOMETRY_BIT |
+		                                   RenderPassCreator::MATERIAL_BIT);
+	}
+
+	add_denoiser_passes(graph, context, "directional", output, "shadow-trace", depth, normal, mv);
 }
 
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,

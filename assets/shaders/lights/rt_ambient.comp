@@ -1,0 +1,138 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+
+#include "../inc/meshlet_payload_constants.h"
+#include "../inc/meshlet_render_types.h"
+
+layout(local_size_x = 64) in;
+
+// This is only a test shader. The lighting model is obviously completely busted.
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
+layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
+layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4, scalar) readonly buffer Indices16
+{
+    u16vec3 data[];
+} indices16;
+
+struct TexturedAttr
+{
+    uint normal;
+    uint tangent;
+    vec2 uv;
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
+{
+    TexturedAttr data[];
+} attrs;
+
+layout(set = 0, binding = 6) uniform texture2D uDepth;
+layout(set = 0, binding = 7) uniform texture2D uNormal;
+
+layout(set = 0, binding = 8) writeonly buffer TileMask
+{
+    uint data[];
+} tile_mask;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec2 inv_resolution;
+    uint seed;
+    uint num_tiles_x;
+    float max_distance;
+} registers;
+
+rayQueryEXT GLOBAL_RAY_QUERY;
+#include "rt_ray_query.h"
+
+shared uvec2 shared_ballot;
+
+void main()
+{
+    uint lane_index = gl_SubgroupInvocationID + gl_SubgroupID * gl_SubgroupSize;
+    uvec2 local_coord = uvec2(lane_index % 8, lane_index / 8);
+    uvec2 global_coord = 8u * gl_WorkGroupID.xy + local_coord;
+
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+    vec3 normal = normalize(2.0 * texelFetch(uNormal, ivec2(global_coord), 0).xyz - 1.0);
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    float dist_01;
+    vec3 sampled_dir = ray_query_sample_hemisphere_and_length(normal, dist_01, pos, registers.seed);
+    float tmax = dist_01 * registers.max_distance;
+
+    // Start trace a bit away from surface to avoid self-occlusion.
+    pos += 0.005 * normal;
+    bool visible = ray_query_sample_shadow(pos, sampled_dir, 0.0, tmax);
+    uvec4 ballot = subgroupBallot(visible);
+
+    if (gl_SubgroupSize == 64)
+    {
+        uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2);
+        uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+        uint linear_tile1 = linear_tile0 + registers.num_tiles_x;
+
+        tile_mask.data[linear_tile0] = ballot.x;
+        tile_mask.data[linear_tile1] = ballot.y;
+    }
+    else if (gl_SubgroupSize == 32)
+    {
+        uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2) + uvec2(0, gl_SubgroupID);
+        uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+        tile_mask.data[linear_tile0] = ballot.x;
+    }
+    else
+    {
+        if (lane_index == 0)
+            shared_ballot = uvec2(0);
+
+        barrier();
+
+        uint base_lane = gl_SubgroupID * gl_SubgroupSize;
+        if (subgroupElect())
+            atomicOr(shared_ballot[base_lane / 32u], ballot.x << (base_lane & 31u));
+
+        barrier();
+
+        if (lane_index == 0)
+        {
+            uvec2 tile0 = gl_WorkGroupID.xy * uvec2(1, 2);
+            uint linear_tile0 = tile0.x + tile0.y * registers.num_tiles_x;
+            uint linear_tile1 = linear_tile0 + registers.num_tiles_x;
+
+            tile_mask.data[linear_tile0] = shared_ballot.x;
+            tile_mask.data[linear_tile1] = shared_ballot.y;
+        }
+    }
+}

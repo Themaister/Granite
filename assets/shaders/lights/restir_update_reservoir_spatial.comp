@@ -51,7 +51,7 @@ void sample_reservoir(
         vec3 neighbor_normal = normalize(texelFetch(uNormal, shifted_coord, 0).xyz * 2.0 - 1.0);
 
         // If we try to sample the far plane neighbor, it will fail this check implicitly.
-        valid *= 1.0 - 4.0 * (abs(neighbor_depth - depth) / max(depth, neighbor_depth));
+        valid *= clamp(1.0 - 4.0 * (abs(neighbor_depth - depth) / max(depth, neighbor_depth)), 0.0, 1.0);
         valid *= valid;
         valid *= pow(clamp(dot(neighbor_normal, normal), 0.0, 1.0), 32.0);
     }

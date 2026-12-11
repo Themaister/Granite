@@ -1,0 +1,128 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform utexture2D uTemporalReservoir;
+layout(set = 0, binding = 1, rg32ui) writeonly uniform uimage2D uSpatioTemporalReservoir;
+
+#include "../inc/restir.h"
+
+// Don't do cosine weighting here. We don't have a biased p(x) distribution anymore that we need to cancel out.
+#include "lighting.h"
+
+layout(set = 0, binding = 2) uniform texture2D uBaseColor;
+layout(set = 0, binding = 3) uniform texture2D uNormal;
+layout(set = 0, binding = 4) uniform texture2D uPBR;
+layout(set = 0, binding = 5) uniform texture2D uDepth;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_pos;
+    vec3 camera_front;
+    vec3 environment_color; // TODO: Replace with cubemap.
+    vec2 inv_resolution;
+    uint seed;
+} registers;
+
+seed_t seed;
+
+void sample_reservoir(
+    inout Reservoir reservoir, inout float winning_p_hat, vec3 pos, vec3 base_color, vec3 normal, vec2 mr, float depth, int x, int y)
+{
+    ivec2 shifted_coord = ivec2(gl_GlobalInvocationID.xy) + ivec2(x, y);
+    ResolvedReservoir samp = decode_reservoir(texelFetch(uTemporalReservoir, shifted_coord, 0).xy);
+
+    bool valid = is_reservoir_valid(samp);
+
+    if (x != 0 || y != 0)
+    {
+        // Reject discontinuous samples.
+        // TODO: Is it possible weight it instead of hard binary rejection?
+        float neighbor_depth = texelFetch(uDepth, shifted_coord, 0).x;
+        vec3 neighbor_normal = normalize(texelFetch(uNormal, shifted_coord, 0).xyz * 2.0 - 1.0);
+
+        // If we try to sample the far plane neighbor, it will fail this check implicitly.
+        valid = (abs(neighbor_depth - depth) / max(depth, neighbor_depth)) < 0.05 &&
+            dot(neighbor_normal, normal) > 0.9;
+    }
+
+    if (valid)
+    {
+        vec3 samp_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                pos, registers.camera_pos, registers.camera_front, samp.dir, registers.environment_color);
+        float samp_p_hat = length(samp_light);
+
+        if (update_reservoir(reservoir, samp.dir, samp_p_hat * samp.W_y * samp.M, samp.M, seed))
+            winning_p_hat = samp_p_hat;
+    }
+}
+
+void main()
+{
+    uvec2 global_coord = gl_GlobalInvocationID.xy;
+    seed = seed_t(global_coord, registers.seed);
+
+    vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
+    vec3 normal = normalize(texelFetch(uNormal, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
+    vec2 mr = texelFetch(uPBR, ivec2(global_coord), 0).xy;
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    // Don't do anything for far plane.
+    if (depth == 0.0)
+    {
+        imageStore(uSpatioTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), uvec4(0));
+        return;
+    }
+
+    Reservoir reservoir = init_reservoir();
+    float winning_p_hat = 0.0;
+
+    sample_reservoir(reservoir, winning_p_hat, pos, base_color, normal, mr, depth, 0, 0);
+
+    // A gentler introduction to ReSTIR uses 5 neighborhood samples, sampled at random
+    // with a fairly large radius.
+    // Using 3x3 neighborhood seems to create very blotchy artifacts.
+    const int N = 5;
+    const float SampleRadius = 30.0;
+    for (int n = 0; n < N; n++)
+    {
+        vec2 r = random2_iterate(seed);
+        float radius = sqrt(r.x);
+        float theta = (r.y - 0.5) * 3.1415628 * 2.0;
+        float c = cos(theta) * radius * SampleRadius;
+        float s = sin(theta) * radius * SampleRadius;
+        vec2 offset = vec2(c, s);
+        offset = roundEven(offset);
+        sample_reservoir(reservoir, winning_p_hat, pos, base_color, normal, mr, depth, int(offset.x), int(offset.y));
+    }
+
+    // TODO: We may want to recompute visibility a second time.
+    // We've picked a direction that we hope is in light, but it might not actually be in light,
+    // since we computed visibility *before* reuse. The original ReSTIR paper doesn't compute lighting post-reuse.
+    // There's also apparently a paper to estimate the visibility from AMD from SIGGRAPH 2024,
+    // but the paper is very confusing and I haven't found any concrete code samples to clear up said confusion.
+
+    if (is_reservoir_valid(reservoir))
+        reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+    else
+        reservoir.W_y = 0.0;
+
+    uvec2 enc = encode_reservoir(reservoir);
+    imageStore(uSpatioTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), uvec4(enc, 0, 0));
+}
+

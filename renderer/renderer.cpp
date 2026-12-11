@@ -1387,7 +1387,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &normal_input = trace_pass.add_texture_input(normal);
 		auto &pbr_input = trace_pass.add_texture_input(pbr);
 		auto &mv_input = trace_pass.add_texture_input(mv);
-		auto &trace_output = trace_pass.add_storage_texture_output(output, att_info);
+		auto &trace_output = trace_pass.add_storage_texture_output(tagcat("restir-trace", tag), att_info);
 		auto &trace_output_hist = trace_pass.add_history_input(output);
 		auto &normal_input_hist = trace_pass.add_history_input(normal);
 		auto &depth_input_hist = trace_pass.add_history_input(depth);
@@ -1476,33 +1476,27 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		});
 	}
 
-#if 0
-	// Spatiotemporal accumulation
-	// The temporal accumulation happens first, then the result propagates to neighborhood.
+	// Spatial accumulation
 	// This should ensure a very rapid explosion in PDF sampling.
 	{
-		auto &accumulate_pass = graph.add_pass(tagcat("restir-temporal", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		auto &accumulate_pass = graph.add_pass(tagcat("restir-spatial", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
 		auto &depth_input = accumulate_pass.add_texture_input(depth);
 		auto &base_color_input = accumulate_pass.add_texture_input(base_color);
 		auto &normal_input = accumulate_pass.add_texture_input(normal);
 		auto &pbr_input = accumulate_pass.add_texture_input(pbr);
-		auto &mv_input = accumulate_pass.add_texture_input(mv);
 		auto &trace_input = accumulate_pass.add_texture_input(tagcat("restir-trace", tag));
 		auto &trace_output = accumulate_pass.add_storage_texture_output(output, att_info);
-		auto &trace_output_hist = accumulate_pass.add_history_input(output);
 
 		accumulate_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
 			auto &out_trace = graph.get_physical_texture_resource(trace_output);
 			auto &in_trace = graph.get_physical_texture_resource(trace_input);
-			auto *hist_trace = graph.get_physical_history_texture_resource(trace_output_hist);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
 			auto &base_color_view = graph.get_physical_texture_resource(base_color_input);
 			auto &normal_view = graph.get_physical_texture_resource(normal_input);
 			auto &pbr_view = graph.get_physical_texture_resource(pbr_input);
-			auto &mv_view = graph.get_physical_texture_resource(mv_input);
 
-			cmd.set_program("builtin://shaders/lights/restir_update_reservoir_temporal.comp");
+			cmd.set_program("builtin://shaders/lights/restir_update_reservoir_spatial.comp");
 
 			struct EnvironmentPush
 			{
@@ -1523,7 +1517,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
 			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 
-			cmd.set_texture(0, 0, hist_trace ? *hist_trace : in_trace);
+			cmd.set_texture(0, 0, in_trace);
 			cmd.set_storage_texture(0, 1, out_trace);
 
 			cmd.set_texture(0, 2, base_color_view);
@@ -1534,7 +1528,6 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
 		});
 	}
-#endif
 }
 
 void SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,

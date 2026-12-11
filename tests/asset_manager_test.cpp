@@ -32,6 +32,10 @@ struct ActivationInterface final : AssetInstantiatorInterface
 	{
 	}
 
+	void iterate_process_meshes() override
+	{
+	}
+
 	uint32_t bound = 0;
 };
 

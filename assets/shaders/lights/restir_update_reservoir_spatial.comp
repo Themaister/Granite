@@ -40,7 +40,8 @@ void sample_reservoir(
     ivec2 shifted_coord = ivec2(gl_GlobalInvocationID.xy) + ivec2(x, y);
     ResolvedReservoir samp = decode_reservoir(texelFetch(uTemporalReservoir, shifted_coord, 0).xy);
 
-    bool valid = is_reservoir_valid(samp);
+    // Try soft rejection. Probably biased, but if it looks better *shrug*
+    float valid = is_reservoir_valid(samp) ? 1.0 : 0.0;
 
     if (x != 0 || y != 0)
     {
@@ -50,12 +51,16 @@ void sample_reservoir(
         vec3 neighbor_normal = normalize(texelFetch(uNormal, shifted_coord, 0).xyz * 2.0 - 1.0);
 
         // If we try to sample the far plane neighbor, it will fail this check implicitly.
-        valid = (abs(neighbor_depth - depth) / max(depth, neighbor_depth)) < 0.1 &&
-            dot(neighbor_normal, normal) > 0.9;
+        valid *= 1.0 - 4.0 * (abs(neighbor_depth - depth) / max(depth, neighbor_depth));
+        valid *= valid;
+        valid *= pow(clamp(dot(neighbor_normal, normal), 0.0, 1.0), 32.0);
     }
 
-    if (valid)
+    if (valid > 0.0)
     {
+        // Discount how important this reservoir is.
+        samp.M *= valid;
+
         vec3 samp_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
                 pos, registers.camera_pos, registers.camera_front, samp.dir, registers.environment_color);
         float samp_p_hat = length(samp_light);

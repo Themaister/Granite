@@ -29,14 +29,15 @@ bool update_reservoir(inout Reservoir reservoir, vec3 dir, float w, float c, ino
 {
 	reservoir.W_sum += w;
 	reservoir.M += c;
+	bool ret = false;
 
 	if (random1_iterate(seed) < w / reservoir.W_sum)
 	{
 		reservoir.dir = dir;
-		return true;
+		ret = true;
 	}
 
-	return false;
+	return ret;
 }
 
 bool is_reservoir_valid(Reservoir reservoir)

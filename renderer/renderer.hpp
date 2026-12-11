@@ -241,7 +241,7 @@ public:
 	static void render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context, Renderer::RendererOptionFlags flags);
 };
 
-class SoftRTShadowsRenderer
+class SoftRTLightingRenderer
 {
 public:
 	static void add_directional_shadows_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
@@ -253,6 +253,15 @@ public:
 	                                          const std::string &output,
 	                                          const std::string &depth, const std::string &normal,
 	                                          const std::string &mv);
+
+	static void add_environment_hemisphere_restir_pass(RenderGraph &graph, RenderContext &context,
+	                                                   const std::string &tag,
+	                                                   const std::string &output,
+	                                                   const std::string &depth,
+	                                                   const std::string &base_color,
+	                                                   const std::string &normal,
+	                                                   const std::string &pbr,
+	                                                   const std::string &mv);
 
 private:
 
@@ -269,6 +278,7 @@ private:
 	                                const std::string &binary_result_buffer,
 	                                const std::string &depth, const std::string &normal,
 	                                const std::string &mv);
+
 
 	struct TileClassificationResources
 	{

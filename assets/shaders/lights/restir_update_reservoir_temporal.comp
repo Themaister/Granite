@@ -20,6 +20,8 @@ layout(set = 0, binding = 3) uniform texture2D uNormal;
 layout(set = 0, binding = 4) uniform texture2D uPBR;
 layout(set = 0, binding = 5) uniform texture2D uDepth;
 
+layout(local_size_x = 8, local_size_y = 8) in;
+
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
@@ -48,15 +50,14 @@ void main()
     vec3 pos = clip.xyz / clip.w;
 
     // No MVs yet.
-    ResolvedReservoir old = decode_reservoir(texelFetch(uOldReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
     ResolvedReservoir new = decode_reservoir(imageLoad(uReservoir, ivec2(gl_GlobalInvocationID.xy)).xy);
 
-    // Limit influence from old reservoir.
-    old.M = min(old.M, new.M * 20.0);
-
     Reservoir reservoir = init_reservoir();
-
     float winning_p_hat = 0.0;
+
+    // Limit influence from old reservoir.
+    ResolvedReservoir old = decode_reservoir(texelFetch(uOldReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+    old.M = min(old.M, new.M * 20.0);
 
     if (is_reservoir_valid(old))
     {

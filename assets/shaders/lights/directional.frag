@@ -67,6 +67,6 @@ void main()
 
     // TODO: Volumetric diffuse stuff is basically a full GI system.
 #ifdef VOLUMETRIC_DIFFUSE_FALLBACK
-    FragColor += base_ambient * base_color_ambient.rgb * vec3(0.05);
+    //FragColor += base_ambient * base_color_ambient.rgb * vec3(0.05);
 #endif
 }

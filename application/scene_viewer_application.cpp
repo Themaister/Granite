@@ -955,11 +955,20 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 
 	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
 	{
-		SoftRTShadowsRenderer::add_ambient_occlusion_pass_rt(graph, scene_loader.get_scene(), context,
+		SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(graph, scene_loader.get_scene(), context,
 		                                                     tagcat("ssao-output", tag),
 		                                                     tagcat("depth-transient", "main"),
 		                                                     tagcat("normal", "main"),
 		                                                     tagcat("mv", "main"));
+
+		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
+		                                                               tag, "environment-reservoir-main",
+		                                                               "depth-transient-main",
+		                                                               "albedo-main",
+		                                                               "normal-main",
+		                                                               "pbr-main",
+		                                                               "mv-main");
+
 	}
 	else if (config.ssao)
 	{
@@ -998,6 +1007,10 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 	shadows = nullptr;
 	if (config.directional_light_shadows)
 		shadows = &lighting_pass.add_texture_input("shadow-main");
+
+	environment_reservoir = nullptr;
+	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
+		environment_reservoir = &lighting_pass.add_texture_input("environment-reservoir-main");
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, gbuffer,
 	                                                      RenderPassCreator::GEOMETRY_BIT |
@@ -1213,7 +1226,7 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 	{
 		if (swap.get_device().get_resource_manager().get_ray_tracing())
 		{
-			SoftRTShadowsRenderer::add_directional_shadows_pass_rt(graph, scene_loader.get_scene(), context,
+			SoftRTLightingRenderer::add_directional_shadows_pass_rt(graph, scene_loader.get_scene(), context,
 			                                                       "shadow-main", "depth-transient-main", "normal-main",
 			                                                       "mv-main");
 		}
@@ -1596,6 +1609,8 @@ void SceneViewerApplication::render_frame(double frame_time, double elapsed_time
 	graph.setup_attachments(device, &device.get_swapchain_view());
 	lighting.shadows = graph.maybe_get_physical_texture_resource(shadows);
 	lighting.ambient_occlusion = graph.maybe_get_physical_texture_resource(ssao_output);
+	lighting.environment_integral_reservoir = graph.maybe_get_physical_texture_resource(environment_reservoir);
+
 	context.set_scene_hiz_view(graph.maybe_get_physical_texture_resource(hiz_main), 1);
 
 	// Somewhat crude.

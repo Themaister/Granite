@@ -128,6 +128,7 @@ public:
 	const Vulkan::Buffer *get_occlusion_state(unsigned index) const { return per_context_data[index].occlusions.get(); }
 
 	const Vulkan::Buffer *get_task_buffer() const { return task_buffer.get(); }
+	const Vulkan::RTAS *get_tlas() const { return tlas.get(); }
 
 	enum class CullingPhase
 	{
@@ -168,6 +169,7 @@ private:
 	Vulkan::BufferHandle transforms;
 	Vulkan::BufferHandle prev_transforms;
 	Vulkan::BufferHandle aabbs;
+	Vulkan::RTASHandle tlas;
 	Scene *scene = nullptr;
 
 	// Skinning and not skinned. One extra pipeline to deal with motion vectors.
@@ -209,6 +211,7 @@ private:
 	void ensure_buffer(Vulkan::CommandBuffer &cmd, Vulkan::BufferHandle &buffer, VkDeviceSize size,
 	                   const char *tag, bool preserve);
 	void update_task_buffer(Vulkan::CommandBuffer &cmd);
+	Vulkan::RTASHandle build_tlas(Vulkan::CommandBuffer &cmd);
 
 public:
 	std::pair<uint32_t, uint32_t> get_task_range(DrawPipeline pipe, bool skinned) const

@@ -33,6 +33,8 @@ class LightClusterer;
 class RenderQueue;
 struct LightingParameters;
 class Frustum;
+class RenderGraph;
+class Scene;
 
 struct MDICall
 {
@@ -237,5 +239,78 @@ class DeferredLightRenderer
 {
 public:
 	static void render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context, Renderer::RendererOptionFlags flags);
+};
+
+class SoftRTLightingRenderer
+{
+public:
+	static void add_directional_shadows_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
+	                                            const std::string &output,
+	                                            const std::string &depth, const std::string &normal,
+	                                            const std::string &mv);
+
+	static void add_ambient_occlusion_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
+	                                          const std::string &output,
+	                                          const std::string &depth, const std::string &normal,
+	                                          const std::string &mv);
+
+	static void add_environment_hemisphere_restir_pass(RenderGraph &graph, RenderContext &context,
+	                                                   const std::string &tag,
+	                                                   const std::string &output,
+	                                                   const std::string &depth,
+	                                                   const std::string &base_color,
+	                                                   const std::string &normal,
+	                                                   const std::string &pbr,
+	                                                   const std::string &mv);
+
+private:
+
+	static void render_directional_shadows_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
+	                                          const Vulkan::Buffer &output, const Vulkan::ImageView &depth);
+
+	static void render_ambient_occlusion_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
+	                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
+	                                        const Vulkan::ImageView &normal);
+
+	static void add_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                const std::string &tag,
+	                                const std::string &output,
+	                                const std::string &binary_result_buffer,
+	                                const std::string &depth, const std::string &normal,
+	                                const std::string &mv);
+
+
+	struct TileClassificationResources
+	{
+		const Vulkan::ImageView *depth;
+		const Vulkan::ImageView *mv;
+		const Vulkan::ImageView *normal;
+		const Vulkan::ImageView *history;
+		const Vulkan::ImageView *depth_history;
+		const Vulkan::Buffer *raw_trace_buffer;
+		const Vulkan::Buffer *tile_metadata;
+		const Vulkan::ImageView *reprojection_results;
+		const Vulkan::ImageView *moments_history;
+		const Vulkan::ImageView *moments;
+	};
+
+	static void tile_classification_directional_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const TileClassificationResources &resources);
+
+	struct FilterResources
+	{
+		const Vulkan::ImageView *depth;
+		const Vulkan::ImageView *normal;
+		const Vulkan::Buffer *tile_metadata;
+		const Vulkan::ImageView *scratch0;
+		const Vulkan::ImageView *scratch1;
+		const Vulkan::ImageView *scratch2;
+		const Vulkan::ImageView *output;
+	};
+
+	static void filter_soft_shadows_rt(
+		Vulkan::CommandBuffer &cmd, const RenderContext &context,
+		const FilterResources &resources);
 };
 }

@@ -2,6 +2,7 @@
 precision highp float;
 precision highp int;
 
+#extension GL_EXT_samplerless_texture_functions : require
 #include "../inc/subgroup_extensions.h"
 
 #define SHADOW_NUM_CASCADES 4
@@ -55,11 +56,17 @@ void main()
     const mediump float base_ambient = 1.0;
 #endif
 
+    vec3 sun_color = registers.color;
+#if defined(SHADOWS) && defined(SHADOWS_PRECOMPUTED)
+    sun_color *= texelFetch(uShadowmap, ivec2(gl_FragCoord.xy), 0).x;
+#endif
+
     FragColor = compute_lighting(
 		base_color_ambient.rgb, N, mr.x, mr.y, base_color_ambient.a * base_ambient, 1.0,
-		pos, registers.camera_pos, registers.camera_front, registers.direction, registers.color);
+		pos, registers.camera_pos, registers.camera_front, registers.direction, sun_color);
 
+    // TODO: Volumetric diffuse stuff is basically a full GI system.
 #ifdef VOLUMETRIC_DIFFUSE_FALLBACK
-    FragColor += base_ambient * base_color_ambient.rgb * vec3(0.05);
+    FragColor += base_ambient * base_color_ambient.rgb * vec3(0.01);
 #endif
 }

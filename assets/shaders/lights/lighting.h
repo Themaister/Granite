@@ -16,7 +16,7 @@ mediump vec3 compute_lighting(
 		mediump vec3 light_direction,
 		mediump vec3 light_color)
 {
-#ifdef SHADOWS
+#if defined(SHADOWS) && !defined(SHADOWS_PRECOMPUTED)
 	mediump float shadow_term = get_directional_shadow_term(
 		light_world_pos, light_camera_pos, light_camera_front, light_direction);
 #else
@@ -36,10 +36,16 @@ mediump vec3 compute_lighting(
 	mediump float HoV = clamp(dot(H, V), 0.001, 1.0);
 	mediump float LoV = clamp(dot(L, V), 0.001, 1.0);
 
+#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+	const mediump float NoL_lighting_term = 1.0;
+#else
+	mediump float NoL_lighting_term = NoL;
+#endif
+
 	mediump vec3 F0 = compute_F0(material_base_color, material_metallic);
 	mediump vec3 specular_fresnel = fresnel(F0, HoV);
-	mediump vec3 specref = light_color * NoL * shadow_term * cook_torrance_specular(N, H, NoL, NoV, specular_fresnel, roughness);
-	mediump vec3 diffref = light_color * NoL * shadow_term * (1.0 - specular_fresnel) * (1.0 / PI);
+	mediump vec3 specref = light_color * NoL_lighting_term * shadow_term * cook_torrance_specular(N, H, NoL, NoV, specular_fresnel, roughness);
+	mediump vec3 diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel) * (1.0 / PI);
 
 	mediump vec3 reflected_light = specref;
 	mediump vec3 diffuse_light = diffref * material_base_color * (1.0 - material_metallic);

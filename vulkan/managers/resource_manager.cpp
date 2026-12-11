@@ -116,8 +116,17 @@ void ResourceManager::init_mesh_assets()
 
 	if (device->get_device_features().mesh_shader_features.meshShader)
 	{
-		// Should probably pick Decoded if RT is enabled, otherwise Encoded.
-		mesh_encoding = MeshEncoding::MeshletDecoded;
+		if (manager->get_wants_ray_tracing() && device->get_device_features().ray_query_features.rayQuery)
+		{
+			mesh_encoding = MeshEncoding::MeshletDecoded;
+			LOGI("Opting into ray tracing path.\n");
+			ray_tracing = true;
+		}
+		else
+		{
+			mesh_encoding = MeshEncoding::MeshletEncoded;
+		}
+
 		LOGI("Opting in to meshlet path.\n");
 	}
 	else
@@ -572,8 +581,7 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 			info.target_style = view.format_header->style;
 			if (mesh_encoding == MeshEncoding::Classic)
 				info.flags |= Meshlet::DECODE_MODE_UNROLLED_MESH;
-			else if (!device->get_device_features().vk14_features.indexTypeUint8 ||
-			         mesh_encoding == MeshEncoding::MeshletDecoded)
+			else if (!device->get_device_features().vk14_features.indexTypeUint8 || ray_tracing)
 			{
 				info.flags |= Meshlet::DECODE_MODE_INDEX_16;
 			}
@@ -610,17 +618,14 @@ void ResourceManager::instantiate_asset_mesh(Granite::AssetManager &manager_,
 
 			Meshlet::decode_mesh(*cmd, info, view);
 
-			bool rtas = mesh_encoding == MeshEncoding::MeshletDecoded &&
-			            device->get_device_features().rtas_features.accelerationStructure;
-
 			Semaphore sem[2];
-			device->submit(cmd, nullptr, rtas ? 2 : 1, sem);
+			device->submit(cmd, nullptr, ray_tracing ? 2 : 1, sem);
 			device->add_wait_semaphore(CommandBuffer::Type::Generic, std::move(sem[0]),
 			                           VK_PIPELINE_STAGE_2_VERTEX_ATTRIBUTE_INPUT_BIT |
 			                           VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
 			                           VK_PIPELINE_STAGE_2_INDEX_INPUT_BIT, false);
 
-			if (rtas)
+			if (ray_tracing)
 			{
 				pending_blas_builds.push_back(id);
 				device->add_wait_semaphore(CommandBuffer::Type::AsyncCompute, std::move(sem[1]),
@@ -774,10 +779,10 @@ void ResourceManager::latch_handles()
 
 void ResourceManager::iterate_process_meshes()
 {
-	if (!device->get_device_features().rtas_features.accelerationStructure)
+	if (!ray_tracing)
 		return;
 
-	Util::SmallVector<BottomRTASGeometry> geometries;
+	std::vector<BottomRTASGeometry> geometries;
 
 	if (!pending_blas_builds.empty())
 	{
@@ -811,6 +816,10 @@ void ResourceManager::iterate_process_meshes()
 				geom.num_primitives = header.primitive_count;
 				geom.num_vertices = header.vertex_count;
 				geom.transform = 0;
+
+				// Only needed if we have alpha blended stuff, and we don't know that here.
+				// Hopefully doesn't affect perf too much.
+				geom.flags = VK_GEOMETRY_NO_DUPLICATE_ANY_HIT_INVOCATION_BIT_KHR;
 			}
 
 			BottomRTASCreateInfo blas_info = {};
@@ -821,6 +830,18 @@ void ResourceManager::iterate_process_meshes()
 
 			asset.mesh.rtas = device->create_rtas(blas_info, cmd.get(), &asset.mesh.rtas_compaction);
 			manager->update_cost(id, asset.mesh.base_cost + asset.mesh.rtas->get_backing_size());
+
+			if (asset.mesh.draw.meshlet.style == Meshlet::MeshStyle::Skinned)
+			{
+				asset.mesh.skinned_geometry = geometries;
+				// We'll rewrite the VBO so store offset instead.
+				for (auto &geom : asset.mesh.skinned_geometry)
+					geom.vbo -= vbo->get_device_address();
+			}
+			else
+			{
+				asset.mesh.skinned_geometry.clear();
+			}
 
 			// Once we get back the query for compacted size, we'll build a more optimal BLAS.
 			pending_blas_compactions.push_back(id);

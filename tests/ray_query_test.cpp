@@ -124,13 +124,9 @@ struct RayQueryApplication : Application, EventHandler
 		instances[1].instanceCustomIndex = 200;
 		instances[1].instanceShaderBindingTableRecordOffset = 0;
 
-		RTASInstance inst[2] = {};
-		inst[0].instance = &instances[0];
-		inst[1].instance = &instances[1];
-
 		TopRTASCreateInfo top_info = {};
 		top_info.count = 2;
-		top_info.instances = inst;
+		top_info.instances = instances;
 
 		cmd->barrier(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 		             VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,
@@ -253,13 +249,9 @@ struct RayQueryApplication : Application, EventHandler
 			instances[1].instanceCustomIndex = 200;
 			instances[1].instanceShaderBindingTableRecordOffset = 0;
 
-			RTASInstance inst[2] = {};
-			inst[0].instance = &instances[0];
-			inst[1].instance = &instances[1];
-
 			TopRTASCreateInfo top_info = {};
 			top_info.count = 2;
-			top_info.instances = inst;
+			top_info.instances = instances;
 
 			cmd.barrier(VK_PIPELINE_STAGE_2_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
 			            VK_ACCESS_2_ACCELERATION_STRUCTURE_WRITE_BIT_KHR,

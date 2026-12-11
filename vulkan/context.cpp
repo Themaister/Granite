@@ -1811,13 +1811,17 @@ bool Context::create_device(VkPhysicalDevice gpu_, VkSurfaceKHR surface,
 		ADD_CHAIN(ext.anti_lag_features, ANTI_LAG_FEATURES_AMD);
 	}
 
-	if (ext.device_api_core_version >= VK_API_VERSION_1_3 && has_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME))
+	if (ext.device_api_core_version >= VK_API_VERSION_1_3 &&
+	    has_extension(VK_KHR_RAY_QUERY_EXTENSION_NAME) &&
+	    has_extension(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME))
 	{
 		enabled_extensions.push_back(VK_KHR_RAY_QUERY_EXTENSION_NAME);
 		enabled_extensions.push_back(VK_KHR_ACCELERATION_STRUCTURE_EXTENSION_NAME);
 		enabled_extensions.push_back(VK_KHR_DEFERRED_HOST_OPERATIONS_EXTENSION_NAME);
+		enabled_extensions.push_back(VK_KHR_RAY_TRACING_POSITION_FETCH_EXTENSION_NAME);
 		ADD_CHAIN(ext.ray_query_features, RAY_QUERY_FEATURES_KHR);
 		ADD_CHAIN(ext.rtas_features, ACCELERATION_STRUCTURE_FEATURES_KHR);
+		ADD_CHAIN(ext.position_fetch_features, RAY_TRACING_POSITION_FETCH_FEATURES_KHR);
 	}
 
 	if (ext.device_api_core_version >= VK_API_VERSION_1_3)

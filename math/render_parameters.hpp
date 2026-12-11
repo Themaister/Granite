@@ -48,6 +48,7 @@ struct RenderParameters
 	mat4 unjittered_view_projection;
 	mat4 unjittered_inv_view_projection;
 	mat4 unjittered_prev_view_projection;
+	mat4 prev_view_projection;
 
 	alignas(16) vec3 camera_position;
 	alignas(16) vec3 camera_front;
@@ -189,6 +190,7 @@ struct LightingParameters
 
 	Vulkan::ImageView *shadows = nullptr;
 	Vulkan::ImageView *ambient_occlusion = nullptr;
+	Vulkan::ImageView *environment_integral_reservoir = nullptr;
 	const LightClusterer *cluster = nullptr;
 	const VolumetricFog *volumetric_fog = nullptr;
 	const VolumetricDiffuseLightManager *volumetric_diffuse = nullptr;

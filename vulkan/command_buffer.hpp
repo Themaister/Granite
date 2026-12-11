@@ -124,6 +124,23 @@ static inline VkAccessFlags convert_vk_access_flags2(VkAccessFlags2 access)
 	return VkAccessFlags(access);
 }
 
+static constexpr VkBuildAccelerationStructureFlagsKHR
+blas_mode_to_build_flags(BLASMode mode)
+{
+	constexpr VkBuildAccelerationStructureFlagsKHR static_blas_rtas_flags =
+		VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+		VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR |
+		VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR;
+
+	constexpr VkBuildAccelerationStructureFlagsKHR skinned_blas_rtas_flags =
+			VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
+			VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_DATA_ACCESS_BIT_KHR;
+
+	return mode == BLASMode::Static ? static_blas_rtas_flags : skinned_blas_rtas_flags;
+}
+
 enum CommandBufferDirtyBits
 {
 	COMMAND_BUFFER_DIRTY_STATIC_STATE_BIT = 1 << 0,
@@ -1032,7 +1049,7 @@ private:
 		Util::SmallVector<const VkAccelerationStructureBuildRangeInfoKHR *, 4> range_info_ptrs;
 
 		Util::SmallVector<BottomRTASGeometry, 4> geometries; // BLAS
-		Util::SmallVector<RTASInstance, 4> instances; // TLAS
+		Util::SmallVector<VkAccelerationStructureInstanceKHR, 4> instances;
 		Util::SmallVector<Range, 4> ranges;
 		Util::SmallVector<BuildMode, 4> build_modes;
 		Util::SmallVector<BLASMode, 4> blas_modes;

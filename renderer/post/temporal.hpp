@@ -93,4 +93,6 @@ void setup_fsr2_pass(RenderGraph &graph, TemporalJitter &jitter,
                      float scaling_factor,
                      const std::string &input, const std::string &input_depth, const std::string &input_mv,
                      const std::string &output);
+
+void setup_fsr2_filesystem(Filesystem &fs);
 }

@@ -123,9 +123,31 @@ public:
 			return {};
 	}
 
+	const Vulkan::RTAS *get_bottom_acceleration_structure(Granite::AssetID id) const
+	{
+		if (id.id < assets.size())
+			if (assets[id.id].asset_class == Granite::AssetClass::Mesh)
+				return assets[id.id].mesh.rtas.get();
+
+		return nullptr;
+	}
+
+	std::vector<Vulkan::BottomRTASGeometry> get_bottom_acceleration_structure_template(Granite::AssetID id) const
+	{
+		if (id.id < assets.size())
+			if (assets[id.id].asset_class == Granite::AssetClass::Mesh)
+				return assets[id.id].mesh.skinned_geometry;
+		return {};
+	}
+
 	MeshEncoding get_mesh_encoding() const
 	{
 		return mesh_encoding;
+	}
+
+	bool get_ray_tracing() const
+	{
+		return ray_tracing;
 	}
 
 	const Buffer *get_index_buffer() const;
@@ -144,6 +166,8 @@ public:
 	bool mesh_rendering_is_hierarchical_task() const;
 	bool mesh_rendering_is_local_invocation_indexed() const;
 	bool mesh_rendering_is_wave_culled() const;
+
+	const Meshlet::RuntimeHeaderDecoded *get_meshlet_indirect_buffer_cpu() const { return meshlet_headers_cpu.data(); }
 
 private:
 	Device *device;
@@ -168,6 +192,7 @@ private:
 			QueryPoolHandle rtas_compaction;
 			DrawCall draw;
 			uint64_t base_cost;
+			std::vector<Vulkan::BottomRTASGeometry> skinned_geometry;
 		} mesh;
 		Granite::AssetClass asset_class = Granite::AssetClass::ImageZeroable;
 		bool latchable = false;
@@ -209,6 +234,7 @@ private:
 	Util::DynamicArray<Meshlet::RuntimeHeaderDecoded> meshlet_headers_cpu;
 
 	MeshEncoding mesh_encoding = MeshEncoding::Classic;
+	bool ray_tracing = false;
 
 	bool allocate_asset_mesh(Granite::AssetID id, const Meshlet::MeshView &view);
 

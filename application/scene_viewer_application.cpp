@@ -264,6 +264,12 @@ SceneViewerApplication::SceneViewerApplication(const std::string &path, const st
 {
 	GRANITE_ASSET_MANAGER()->enable_mesh_assets();
 
+	// TODO: Make it a config?
+	GRANITE_ASSET_MANAGER()->enable_ray_tracing();
+
+	// To make sure the shader manager can pick up the paths.
+	setup_fsr2_filesystem(*GRANITE_FILESYSTEM());
+
 	renderer_suite.set_default_renderers();
 	if (!renderer_suite.load_variant_cache("assets://renderer_suite_variants.json"))
 		renderer_suite.load_variant_cache("cache://renderer_suite_variants.json");
@@ -947,9 +953,28 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		gbuffer.set_render_pass_interface(std::move(renderer));
 	}
 
-	if (config.ssao)
+	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
 	{
-		setup_ffx_cacao(graph, context, tagcat("ssao-output", tag), tagcat("depth-transient", tag),
+		SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(graph, scene_loader.get_scene(), context,
+		                                                     tagcat("ssao-output", tag),
+		                                                     tagcat("depth-transient", "main"),
+		                                                     tagcat("normal", "main"),
+		                                                     tagcat("mv", "main"));
+
+		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
+		                                                               tag, "environment-reservoir-main",
+		                                                               "depth-transient-main",
+		                                                               "albedo-main",
+		                                                               "normal-main",
+		                                                               "pbr-main",
+		                                                               "mv-main");
+
+	}
+	else if (config.ssao)
+	{
+		setup_ffx_cacao(graph, context,
+		                tagcat("ssao-output", tag),
+		                tagcat("depth-transient", tag),
 		                tagcat("normal", tag));
 	}
 
@@ -982,6 +1007,10 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 	shadows = nullptr;
 	if (config.directional_light_shadows)
 		shadows = &lighting_pass.add_texture_input("shadow-main");
+
+	environment_reservoir = nullptr;
+	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
+		environment_reservoir = &lighting_pass.add_texture_input("environment-reservoir-main");
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, gbuffer,
 	                                                      RenderPassCreator::GEOMETRY_BIT |
@@ -1195,8 +1224,17 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 
 	if (config.directional_light_shadows)
 	{
-		add_shadow_pass(swap.get_device(), "main");
-		add_shadow_pass_fallback(swap.get_device(), "fallback");
+		if (swap.get_device().get_resource_manager().get_ray_tracing())
+		{
+			SoftRTLightingRenderer::add_directional_shadows_pass_rt(graph, scene_loader.get_scene(), context,
+			                                                       "shadow-main", "depth-transient-main", "normal-main",
+			                                                       "mv-main");
+		}
+		else
+		{
+			add_shadow_pass(swap.get_device(), "main");
+			add_shadow_pass_fallback(swap.get_device(), "fallback");
+		}
 	}
 
 	add_main_pass(swap.get_device(), "main");
@@ -1214,9 +1252,11 @@ void SceneViewerApplication::bake_render_graph(const SwapchainParameterEvent &sw
 	if (config.postaa_type == PostAAType::TAA_Low ||
 	    config.postaa_type == PostAAType::TAA_Medium ||
 	    config.postaa_type == PostAAType::TAA_High ||
-	    config.postaa_type == PostAAType::TAA_FSR2)
+	    config.postaa_type == PostAAType::TAA_FSR2 ||
+	    swap.get_device().get_resource_manager().get_ray_tracing())
 	{
-		add_mv_pass("main", "depth-main", config.postaa_type == PostAAType::TAA_FSR2);
+		add_mv_pass("main", "depth-transient-main", config.postaa_type == PostAAType::TAA_FSR2 ||
+		                                            swap.get_device().get_resource_manager().get_ray_tracing());
 	}
 
 	culling_passes_info.contexts = &context;
@@ -1569,6 +1609,8 @@ void SceneViewerApplication::render_frame(double frame_time, double elapsed_time
 	graph.setup_attachments(device, &device.get_swapchain_view());
 	lighting.shadows = graph.maybe_get_physical_texture_resource(shadows);
 	lighting.ambient_occlusion = graph.maybe_get_physical_texture_resource(ssao_output);
+	lighting.environment_integral_reservoir = graph.maybe_get_physical_texture_resource(environment_reservoir);
+
 	context.set_scene_hiz_view(graph.maybe_get_physical_texture_resource(hiz_main), 1);
 
 	// Somewhat crude.

@@ -5090,33 +5090,14 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
 		return {};
 	}
 
-	if (compacted_size && info.mode != BLASMode::Static)
-	{
-		LOGE("Only Static mode supports compaction.\n");
-		return {};
-	}
-
 	VkAccelerationStructureBuildGeometryInfoKHR geom_info =
 			{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR };
-	VkAccelerationStructureBuildSizesInfoKHR size_info =
-			{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
 
-	geom_info.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+	// Not 100% sure if it's safe to assume sizeof(dst) == sizeof(src) for an RTAS update.
+	geom_info.mode =
+		info.update_source ? VK_BUILD_ACCELERATION_STRUCTURE_MODE_UPDATE_KHR : VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
 	geom_info.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-
-	switch (info.mode)
-	{
-	case BLASMode::Static:
-		geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-		                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
-		break;
-
-	case BLASMode::Skinned:
-		geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-		                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR |
-		                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
-		break;
-	}
+	geom_info.flags = blas_mode_to_build_flags(info.mode);
 
 	Util::SmallVector<VkAccelerationStructureGeometryKHR> geometries;
 	Util::SmallVector<uint32_t> primitive_counts;
@@ -5129,6 +5110,7 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
 		auto &input = info.geometries[i];
 		VkAccelerationStructureGeometryKHR geom = { VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR };
 		geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+		geom.flags = input.flags;
 		auto &tri = geom.geometry.triangles;
 		tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
 
@@ -5150,19 +5132,25 @@ RTASHandle Device::create_rtas(const BottomRTASCreateInfo &info, CommandBuffer *
 	geom_info.geometryCount = info.count;
 	geom_info.pGeometries = geometries.data();
 
+	RTASHandle handle;
+
+	VkAccelerationStructureBuildSizesInfoKHR size_info =
+		{ VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR };
+
 	table->vkGetAccelerationStructureBuildSizesKHR(
 			device, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
 			&geom_info, primitive_counts.data(), &size_info);
 
-	auto handle = create_rtas(geom_info.type, size_info.accelerationStructureSize);
+	handle = create_rtas(geom_info.type, size_info.accelerationStructureSize);
 	handle->set_scratch_size(size_info.buildScratchSize, size_info.updateScratchSize);
 
 	if (cmd)
 	{
-		cmd->build_rtas(BuildMode::Build, *handle, info);
+		cmd->build_rtas(info.update_source ? BuildMode::Update : BuildMode::Build, *handle, info);
 
 		if (compacted_size)
 		{
+			VK_ASSERT(!info.update_source);
 			auto query = frame().query_pool_rtas.allocate_query(cmd->get_command_buffer());
 			cmd->write_compacted_rtas_size(*handle, *query);
 			*compacted_size = std::move(query);

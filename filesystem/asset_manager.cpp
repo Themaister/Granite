@@ -133,9 +133,19 @@ bool AssetManager::get_wants_mesh_assets() const
 	return wants_mesh_assets;
 }
 
+bool AssetManager::get_wants_ray_tracing() const
+{
+	return wants_ray_tracing;
+}
+
 void AssetManager::enable_mesh_assets()
 {
 	wants_mesh_assets = true;
+}
+
+void AssetManager::enable_ray_tracing()
+{
+	wants_ray_tracing = true;
 }
 
 void AssetManager::set_asset_budget(uint64_t cost)

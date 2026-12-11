@@ -170,6 +170,7 @@ private:
 
 	RenderTextureResource *ssao_output = nullptr;
 	RenderTextureResource *shadows = nullptr;
+	RenderTextureResource *environment_reservoir = nullptr;
 	RenderTextureResource *fallback_shadows = nullptr;
 	RenderTextureResource *hiz_main = nullptr;
 	RenderTextureResource *hiz_depth = nullptr;

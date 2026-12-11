@@ -175,7 +175,7 @@ void main()
     uint linear_index = gl_LocalInvocationIndex;
 #endif
 
-    RuntimeHeaderDecoded header = indirect.data[8u * task.meshlet_index + meshlet_get_sublet_index()];
+    RuntimeHeaderDecoded header = indirect.data[MESHLET_PAYLOAD_NUM_CHUNKS * task.meshlet_index + meshlet_get_sublet_index()];
 
     // Invariance through shared variables does not work on AMD Windows drivers.
     // Unclear if this is a bug or not.

@@ -96,7 +96,14 @@ void MaterialManager::set_material_payloads(Vulkan::CommandBuffer &cmd, unsigned
 void MaterialManager::set_bindless(Vulkan::CommandBuffer &cmd, unsigned set_index)
 {
 	if (vk_set)
+	{
 		cmd.set_bindless(set_index, vk_set);
+	}
+	else if (device->get_device_features().vk12_features.descriptorIndexing)
+	{
+		allocator.begin();
+		vk_set = allocator.commit(*device);
+	}
 }
 
 void MaterialManager::iterate(AssetManagerInterface *)
@@ -105,7 +112,7 @@ void MaterialManager::iterate(AssetManagerInterface *)
 	if (device->get_device_features().vk12_features.descriptorIndexing)
 	{
 		allocator.begin();
-		for (auto &id: bindless_texture_assets)
+		for (auto &id : bindless_texture_assets)
 			allocator.push(*res.get_image_view(id));
 		vk_set = allocator.commit(*device);
 	}

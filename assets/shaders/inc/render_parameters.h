@@ -17,6 +17,7 @@ layout(set = 0, binding = BINDING_GLOBAL_TRANSFORM, std140) uniform RenderParame
 	mat4 unjittered_view_projection;
 	mat4 unjittered_inv_view_projection;
 	mat4 unjittered_prev_view_projection;
+	mat4 prev_view_projection;
 
 	vec3 camera_position;
 	vec3 camera_front;

@@ -1,0 +1,92 @@
+#version 450
+
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#include "inc/meshlet_payload_constants.h"
+#include "inc/affine.h"
+
+layout(local_size_x = 32, local_size_y = 8) in;
+
+layout(set = 0, binding = 0, scalar) writeonly buffer OutputPositions
+{
+    vec3 data[];
+} out_positions;
+
+layout(set = 0, binding = 1, scalar) readonly buffer InputPositions
+{
+    vec3 data[];
+} in_positions;
+
+layout(set = 0, binding = 2, std430) readonly buffer OutputStreamSkin
+{
+    uvec2 data[];
+} skin;
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4) readonly buffer AffineTransforms
+{
+    mat_affine data[];
+} transforms;
+
+layout(push_constant, std430) uniform Registers
+{
+    vec3 translate;
+    uint node_offset;
+    uint wg_offset;
+    uint base_vertex_offset;
+} registers;
+
+void main()
+{
+    uint meshlet_index = gl_WorkGroupID.x + registers.wg_offset;
+    uint lane_index = gl_LocalInvocationID.x;
+    meshlet_index = 8 * meshlet_index + gl_LocalInvocationID.y;
+
+    RuntimeHeaderDecoded header = indirect.data[meshlet_index];
+
+    // Index
+    if (lane_index < header.vertex_count)
+    {
+        uvec2 skinning_attr = skin.data[header.vertex_offset + lane_index];
+        uvec4 indices = uvec4(unpack8(skinning_attr.x));
+        vec4 weights = unpackUnorm4x8(skinning_attr.y);
+
+        indices += registers.node_offset;
+
+        mat3x4 m = mat_affine_to_transposed(transforms.data[indices.x]) * weights.x;
+        if (weights.y != 0.0)
+            m += mat_affine_to_transposed(transforms.data[indices.y]) * weights.y;
+        if (weights.z != 0.0)
+            m += mat_affine_to_transposed(transforms.data[indices.z]) * weights.z;
+        if (weights.w != 0.0)
+            m += mat_affine_to_transposed(transforms.data[indices.w]) * weights.w;
+
+        mat_affine M;
+        M.rows[0] = m[0];
+        M.rows[1] = m[1];
+        M.rows[2] = m[2];
+
+        // Apply a global shift to AABB center of the meshlet that is shifted back in TLAS so that
+        // the BLAS is centered around origin, which should promote FP16 node usage.
+        M.rows[0].w += registers.translate.x;
+        M.rows[1].w += registers.translate.y;
+        M.rows[2].w += registers.translate.z;
+
+        vec3 pos = in_positions.data[header.vertex_offset + lane_index];
+        pos = mul(M, pos);
+        out_positions.data[(header.vertex_offset - registers.base_vertex_offset) + lane_index] = pos;
+    }
+}

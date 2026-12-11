@@ -61,6 +61,7 @@ struct BottomRTASGeometry
 	uint32_t num_primitives;
 
 	VkDeviceAddress transform;
+	VkGeometryFlagsKHR flags;
 };
 
 struct BottomRTASCreateInfo
@@ -68,18 +69,12 @@ struct BottomRTASCreateInfo
 	BLASMode mode;
 	const BottomRTASGeometry *geometries;
 	size_t count;
-};
-
-struct RTASInstance
-{
-	// One of the two.
-	const VkAccelerationStructureInstanceKHR *instance;
-	VkDeviceAddress bda;
+	const RTAS *update_source;
 };
 
 struct TopRTASCreateInfo
 {
-	const RTASInstance *instances;
+	const VkAccelerationStructureInstanceKHR *instances;
 	size_t count;
 };
 

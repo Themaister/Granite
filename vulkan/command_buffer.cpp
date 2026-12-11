@@ -454,7 +454,7 @@ void CommandBuffer::barrier(const VkDependencyInfo &dep)
 	if (stages & VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT)
 		LOGW("Using deprecated TOP_OF_PIPE stage.\n");
 
-	if (access & VK_ACCESS_SHADER_READ_BIT)
+	if ((access & VK_ACCESS_SHADER_READ_BIT) && !(stages & VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR))
 		LOGW("Using deprecated SHADER_READ access.\n");
 	if (stages & VK_ACCESS_SHADER_WRITE_BIT)
 		LOGW("Using deprecated SHADER_WRITE access.\n");
@@ -4075,27 +4075,14 @@ void CommandBuffer::setup_batch(VkAccelerationStructureTypeKHR rtas_type)
 
 		if (rtas_type == VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR)
 		{
-			switch (rtas_batch.blas_modes[i])
-			{
-			case BLASMode::Static:
-				geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR |
-				                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_COMPACTION_BIT_KHR;
-				break;
-
-			case BLASMode::Skinned:
-				geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR |
-				                  VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
-				break;
-			}
-
+			geom_info.flags = blas_mode_to_build_flags(rtas_batch.blas_modes[i]);
 			rtas_batch.range_info_ptrs[i] = rtas_batch.range_infos.data() + rtas_batch.ranges[i].start;
 			geom_info.pGeometries = rtas_batch.geometries_conv.data() + rtas_batch.ranges[i].start;
 			geom_info.geometryCount = rtas_batch.ranges[i].count;
 		}
 		else
 		{
-			geom_info.flags = VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
-
+			VK_ASSERT(geom_info.mode == VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR);
 			rtas_batch.range_info_ptrs[i] = rtas_batch.range_infos.data() + i;
 			geom_info.pGeometries = rtas_batch.geometries_conv.data() + i;
 			geom_info.geometryCount = 1;
@@ -4153,6 +4140,7 @@ void CommandBuffer::build_blas_batch()
 		auto &range = rtas_batch.range_infos[i];
 		geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
 		geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
+		geom.flags = input.flags;
 
 		auto &tri = geom.geometry.triangles;
 		tri.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR;
@@ -4185,47 +4173,18 @@ void CommandBuffer::build_tlas_batch()
 	// We have array-of-pointer situation since we don't guarantee linear addressing of instances.
 	// Ensure that all instances are backed by device addresses.
 
-	VkDeviceSize required_scratch_storage = 0;
-	for (auto &instance : rtas_batch.instances)
+	BufferHandle instance_storage_scratch;
+	VkDeviceAddress va = 0;
+
+	if (!rtas_batch.instances.empty())
 	{
-		if (instance.bda == 0)
-		{
-			VK_ASSERT(instance.instance);
-			required_scratch_storage += sizeof(*instance.instance);
-		}
+		BufferCreateInfo scratch_info = {};
+		scratch_info.size = rtas_batch.instances.size() * sizeof(VkAccelerationStructureInstanceKHR);
+		scratch_info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
+		scratch_info.domain = BufferDomain::LinkedDeviceHost;
+		instance_storage_scratch = device->create_buffer(scratch_info, rtas_batch.instances.data());
+		va = instance_storage_scratch->get_device_address();
 	}
-
-	required_scratch_storage += rtas_batch.instances.size() * sizeof(VkDeviceAddress);
-
-	// Could add scratch for this, but we shouldn't be building more than one TLAS per frame or something ...
-	BufferCreateInfo scratch_info = {};
-	scratch_info.size = required_scratch_storage;
-	scratch_info.usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-	scratch_info.domain = BufferDomain::LinkedDeviceHost;
-	auto instance_storage_scratch = device->create_buffer(scratch_info);
-	VkDeviceAddress va = instance_storage_scratch->get_device_address();
-
-	auto *upload_instances = static_cast<VkAccelerationStructureInstanceKHR *>(
-			device->map_host_buffer(*instance_storage_scratch, MEMORY_ACCESS_WRITE_BIT));
-
-	for (auto &instance : rtas_batch.instances)
-	{
-		if (instance.bda == 0)
-		{
-			*upload_instances++ = *instance.instance;
-			instance.bda = va;
-			va += sizeof(*instance.instance);
-		}
-	}
-
-	auto *addrs = reinterpret_cast<VkDeviceAddress *>(upload_instances);
-	for (auto &instance : rtas_batch.instances)
-	{
-		VK_ASSERT(instance.bda);
-		*addrs++ = instance.bda;
-	}
-
-	device->unmap_host_buffer(*instance_storage_scratch, MEMORY_ACCESS_WRITE_BIT);
 
 	for (size_t i = 0, n = rtas_batch.ranges.size(); i < n; i++)
 	{
@@ -4236,8 +4195,7 @@ void CommandBuffer::build_tlas_batch()
 
 		auto &inst = geom.geometry.instances;
 		inst.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-		inst.arrayOfPointers = VK_TRUE;
-		inst.data.deviceAddress = va + rtas_batch.ranges[i].start * sizeof(VkDeviceAddress);
+		inst.data.deviceAddress = va + rtas_batch.ranges[i].start * sizeof(VkAccelerationStructureInstanceKHR);
 
 		// Rest is 0.
 		range.primitiveCount = rtas_batch.ranges[i].count;
@@ -4331,9 +4289,15 @@ void CommandBuffer::build_rtas(BuildMode mode, const RTAS &rtas, const BottomRTA
 	VK_ASSERT(mode == BuildMode::Build || info.mode == BLASMode::Skinned);
 
 	VK_ASSERT(rtas_batch.ranges.size() == rtas_batch.blas_modes.size());
-	RTASBatch::Range new_range = { rtas.get_rtas(), mode == BuildMode::Update ? rtas.get_rtas() : VK_NULL_HANDLE,
-								   rtas.get_scratch_size(mode),
-	                               rtas_batch.geometries.size(), info.count };
+
+	auto update_src =
+		mode == BuildMode::Update ? (info.update_source ? info.update_source->get_rtas() : rtas.get_rtas()) : VK_NULL_HANDLE;
+
+	RTASBatch::Range new_range = {
+		rtas.get_rtas(), update_src,
+		rtas.get_scratch_size(mode),
+		rtas_batch.geometries.size(), info.count
+	};
 	rtas_batch.ranges.push_back(new_range);
 	rtas_batch.geometries.insert(rtas_batch.geometries.end(), info.geometries, info.geometries + info.count);
 	rtas_batch.build_modes.push_back(mode);

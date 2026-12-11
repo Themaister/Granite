@@ -120,6 +120,7 @@ struct DeviceFeatures
 	VkPhysicalDeviceVideoEncodeIntraRefreshFeaturesKHR intra_refresh_features = {};
 	VkPhysicalDeviceShaderAbortFeaturesKHR shader_abort_features = {};
 	VkPhysicalDeviceShaderConstantDataFeaturesKHR shader_constant_data_features = {};
+	VkPhysicalDeviceRayTracingPositionFetchFeaturesKHR position_fetch_features = {};
 
 	// EXT
 	VkPhysicalDeviceExternalMemoryHostPropertiesEXT host_memory_properties = {};

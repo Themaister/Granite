@@ -55,25 +55,24 @@ layout(set = 0, binding = 11) uniform utexture2D uOldReservoir;
 
 layout(set = 0, binding = 12, rg32ui) writeonly uniform uimage2D uReservoir;
 
-layout(std430, push_constant) uniform Registers
+layout(set = 0, binding = 13) uniform texture2D uNormalHistory;
+layout(set = 0, binding = 14) uniform texture2D uDepthHistory;
+
+layout(set = 0, binding = 15) uniform Registers
 {
     mat4 inv_view_projection;
+    mat4 reprojection;
     vec3 camera_pos;
+    uint seed;
     vec3 camera_front;
+    uint history_valid;
     vec3 environment_color; // TODO: Replace with cubemap.
     vec2 inv_resolution;
-    uint seed;
-    uint history_valid;
+    vec2 resolution;
 } registers;
 
 rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
-
-// The random rays we pick are already weighted towards N, so the importance sampling terms should cancel out
-// the N-dot-L in lighting formula.
-// That way we compute l(x) / p(x) correctly.
-// Doesn't seem to work correctly though ... Reusing reservoirs with different p(x) is probably broken.
-//#define COSINE_HEMISPHERE_PRE_WEIGHTED
 
 #include "lighting.h"
 
@@ -94,7 +93,11 @@ void main()
     vec2 uv = vec2(global_coord) + 0.5;
     vec2 normalized_uv = uv * registers.inv_resolution;
     vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    vec4 reprojected_clip = registers.reprojection * clip;
     clip = registers.inv_view_projection * clip;
+
+    float reprojected_depth = reprojected_clip.z / reprojected_clip.w;
+
     // Reconstruct positions.
     vec3 pos = clip.xyz / clip.w;
 
@@ -103,51 +106,63 @@ void main()
 
     // Estimate p_hat as length of shaded color as others do.
     const int M = 32;
-    for (int i = 0; i < M; i++)
+
+    if (depth != 0.0)
     {
-#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
-        vec3 dir = ray_query_sample_hemisphere(normal, seed);
-#else
-        vec3 dir = ray_query_sample_hemisphere_uniform(normal, seed);
-#endif
-
-        vec3 light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
-                pos, registers.camera_pos, registers.camera_front, dir, registers.environment_color);
-
-        float p_hat = length(light);
-
-        // w = p_hat / p normally, but we don't have to normalize.
-        // The hemisphere sampling biases towards normal, and we discount for that in compute_lighting.
-
-        if (update_reservoir(reservoir, dir, p_hat, 1.0, seed))
-            winning_p_hat = p_hat;
-    }
-
-    #if 1
-    if (registers.history_valid != 0)
-    {
-        // Limit influence from old reservoir.
-        // Resample history based on MVs and reject outliers as usual.
-        ResolvedReservoir old = decode_reservoir(texelFetch(uOldReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
-        old.M = min(old.M, float(M) * 20.0);
-
-        if (is_reservoir_valid(old))
+        for (int i = 0; i < M; i++)
         {
-            vec3 old_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
-                    pos, registers.camera_pos, registers.camera_front, old.dir,
-#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
-                    registers.environment_color * clamp(dot(normal, old.dir), 0.0, 1.0));
-#else
-                    registers.environment_color);
-#endif
-            float old_p_hat = length(old_light);
+            vec3 dir = ray_query_sample_hemisphere_uniform(normal, seed);
 
-            // The scaling factors re-weight the sample for the new pixel.
-            if (update_reservoir(reservoir, old.dir, old_p_hat * old.W_y * old.M, old.M, seed))
-                winning_p_hat = old_p_hat;
+            vec3 light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                    pos, registers.camera_pos, registers.camera_front, dir, registers.environment_color);
+
+            float p_hat = length(light);
+
+            // w = p_hat / p normally, but we don't have to normalize.
+            // The hemisphere sampling biases towards normal, and we discount for that in compute_lighting.
+
+            if (update_reservoir(reservoir, dir, p_hat, 1.0, seed))
+                winning_p_hat = p_hat;
         }
     }
-    #endif
+
+    if (registers.history_valid != 0)
+    {
+        vec2 uv = vec2(gl_GlobalInvocationID.xy) + 0.5;
+        uv -= texelFetch(uMV, ivec2(gl_GlobalInvocationID.xy), 0).xy * registers.resolution;
+        ivec2 snapped_uv = ivec2(uv);
+
+        // Some basic rejection heuristics.
+        // TODO: Is it possible to sample the quad footprint and weight them based on rejection metrics
+        // and bilinear footprint?
+        // Possible that just screws up bias even more, but *shrug*
+        // If we sample out of bounds, the old reservoir will not be valid due to texelFetch OOB rules.
+        vec3 old_normal = normalize(2.0 * texelFetch(uNormalHistory, snapped_uv, 0).xyz - 1.0);
+        float old_depth = texelFetch(uDepthHistory, snapped_uv, 0).x;
+        float d_diff = abs(old_depth - reprojected_depth) / max(old_depth, reprojected_depth);
+        float n_cone = dot(old_normal, normal);
+
+        if (old_depth != 0.0 && d_diff < 0.05 && n_cone > 0.95)
+        {
+            // Limit influence from old reservoir.
+            // Resample history based on MVs and reject outliers as usual.
+            ResolvedReservoir old = decode_reservoir(texelFetch(uOldReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+            old.M = min(old.M, float(M) * 20.0);
+
+            if (is_reservoir_valid(old))
+            {
+                vec3 old_light = compute_lighting(base_color, normal, mr.x, mr.y, 1.0, 1.0,
+                        pos, registers.camera_pos, registers.camera_front, old.dir,
+                        registers.environment_color);
+
+                float old_p_hat = length(old_light);
+
+                // The scaling factors re-weight the sample for the new pixel.
+                if (update_reservoir(reservoir, old.dir, old_p_hat * old.W_y * old.M, old.M, seed))
+                    winning_p_hat = old_p_hat;
+            }
+        }
+    }
 
     if (is_reservoir_valid(reservoir))
     {

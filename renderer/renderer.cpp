@@ -1389,6 +1389,8 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &mv_input = trace_pass.add_texture_input(mv);
 		auto &trace_output = trace_pass.add_storage_texture_output(output, att_info);
 		auto &trace_output_hist = trace_pass.add_history_input(output);
+		auto &normal_input_hist = trace_pass.add_history_input(normal);
+		auto &depth_input_hist = trace_pass.add_history_input(depth);
 
 		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
@@ -1404,6 +1406,8 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			auto &pbr_view = graph.get_physical_texture_resource(pbr_input);
 			auto &mv_view = graph.get_physical_texture_resource(mv_input);
 			auto *trace_hist = graph.get_physical_history_texture_resource(trace_output_hist);
+			auto *normal_hist_view = graph.get_physical_history_texture_resource(normal_input_hist);
+			auto *depth_hist_view = graph.get_physical_history_texture_resource(depth_input_hist);
 
 			if (!tlas || !indirect || !index || !attribute)
 			{
@@ -1430,23 +1434,15 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			struct EnvironmentPush
 			{
 				alignas(16) mat4 inv_view_projection;
+				alignas(16) mat4 reprojection;
 				alignas(16) vec3 camera_pos;
+				uint32_t seed;
 				alignas(16) vec3 camera_front;
+				uint32_t history_valid;
 				alignas(16) vec3 environment_color; // TODO: Replace with cubemap.
 				alignas(8) vec2 inv_resolution;
-				uint32_t seed;
-				uint32_t history_valid;
-			} environment_push = {};
-
-			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
-			environment_push.camera_pos = context.get_render_parameters().camera_position;
-			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(3, 4, 5);
-			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
-			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
-			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
-			environment_push.history_valid = trace_hist != nullptr;
-			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
+				alignas(8) vec2 resolution;
+			};
 
 			cmd.set_storage_buffer(0, 3, *indirect);
 			cmd.set_storage_buffer(0, 4, *index);
@@ -1458,6 +1454,23 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			cmd.set_texture(0, 10, mv_view);
 			cmd.set_texture(0, 11, trace_hist ? *trace_hist : trace);
 			cmd.set_storage_texture(0, 12, trace);
+			cmd.set_texture(0, 13, normal_hist_view ? *normal_hist_view : normal_view);
+			cmd.set_texture(0, 14, depth_hist_view ? *depth_hist_view : depth_view);
+
+			auto &environment_push = *cmd.allocate_typed_constant_data<EnvironmentPush>(0, 15, 1);
+
+			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+			environment_push.reprojection = context.get_render_parameters().prev_view_projection *
+			                                context.get_render_parameters().inv_view_projection;
+			environment_push.camera_pos = context.get_render_parameters().camera_position;
+			environment_push.camera_front = context.get_render_parameters().camera_front;
+			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
+			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
+			environment_push.resolution.x = float(depth_view.get_view_width());
+			environment_push.resolution.y = float(depth_view.get_view_height());
+			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+			environment_push.history_valid = trace_hist != nullptr;
 
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
 		});

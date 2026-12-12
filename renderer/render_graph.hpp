@@ -94,6 +94,8 @@ public:
 	void mark_access_in_queue(Vulkan::CommandBuffer::Type type, VkPipelineStageFlags2 stages,
 	                          VkAccessFlags2 access);
 
+	VkPipelineStageFlags2 get_external_stages() const { return external_queue_stages; }
+
 protected:
 	// Derived class needs to call these.
 	// Allocate command buffer and applies sync as necessary.
@@ -114,8 +116,8 @@ private:
 
 	StageAccessPair inline_queue_invalidate = {};
 	StageAccessPair inline_queue_flush = {};
+	VkPipelineStageFlags2 external_queue_stages = 0;
 
-	bool required_foreign_queue_access = false;
 	Vulkan::Semaphore acquire_semaphore;
 	std::mutex lock;
 	Util::SmallVector<Vulkan::Semaphore> release_semaphores;

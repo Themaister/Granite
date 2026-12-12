@@ -1835,7 +1835,9 @@ void RenderGraph::PassSubmissionState::submit()
 			if (sem)
 			{
 				wait_semaphores.push_back(std::move(sem));
-				wait_semaphore_stages.push_back(lock.stages);
+
+				// We'll only get to wait on this once, so use all relevant stages.
+				wait_semaphore_stages.push_back(lock.iface->get_external_stages());
 			}
 		}
 	}
@@ -3784,7 +3786,7 @@ void RenderPassExternalLockInterface::mark_access_in_queue(Vulkan::CommandBuffer
 {
 	if (type != owning_queue_type())
 	{
-		required_foreign_queue_access = true;
+		external_queue_stages |= stages;
 	}
 	else
 	{
@@ -3799,7 +3801,7 @@ Vulkan::CommandBufferHandle RenderPassExternalLockInterface::acquire_internal(
 {
 	auto queue_type = owning_queue_type();
 
-	if (required_foreign_queue_access)
+	if (external_queue_stages)
 	{
 		for (auto &sem : release_semaphores)
 		{
@@ -3824,7 +3826,7 @@ void RenderPassExternalLockInterface::release_internal(
 
 	auto &device = cmd->get_device();
 
-	if (required_foreign_queue_access)
+	if (external_queue_stages)
 	{
 		acquire_semaphore.reset();
 		device.submit(cmd, nullptr, 1, &acquire_semaphore);
@@ -3835,9 +3837,9 @@ void RenderPassExternalLockInterface::release_internal(
 	}
 }
 
-Vulkan::Semaphore RenderPassExternalLockInterface::external_acquire_semaphore(Vulkan::CommandBuffer::Type)
+Vulkan::Semaphore RenderPassExternalLockInterface::external_acquire_semaphore(Vulkan::CommandBuffer::Type type)
 {
-	// TODO: Technically we'd need a separate semaphore per queue when timelines are not supported.
+	VK_ASSERT(type != owning_queue_type());
 	return acquire_semaphore;
 }
 

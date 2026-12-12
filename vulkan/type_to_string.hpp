@@ -63,6 +63,12 @@ static inline std::string access_flags_to_string(VkAccessFlags2 flags)
 		result += "SHADER_READ ";
 	if (flags & VK_ACCESS_SHADER_WRITE_BIT)
 		result += "SHADER_WRITE ";
+	if (flags & VK_ACCESS_2_SHADER_SAMPLED_READ_BIT)
+		result += "SAMPLED_READ ";
+	if (flags & VK_ACCESS_2_SHADER_STORAGE_READ_BIT)
+		result += "STORAGE_READ ";
+	if (flags & VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT)
+		result += "STORAGE_WRITE ";
 	if (flags & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT)
 		result += "DS_WRITE ";
 	if (flags & VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT)

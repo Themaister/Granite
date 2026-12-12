@@ -973,6 +973,13 @@ private:
 		std::vector<std::vector<ScaledClearRequests>> scaled_clear_requests;
 		std::vector<MipmapRequests> mipmap_requests;
 		unsigned layers = 1;
+
+		int last_physical_pass_dependency = -1;
+
+		void register_physical_pass_dependency(unsigned pass)
+		{
+			last_physical_pass_dependency = std::max<int>(last_physical_pass_dependency, int(pass));
+		}
 	};
 	std::vector<PhysicalPass> physical_passes;
 	std::vector<unsigned> early_discards;
@@ -1004,8 +1011,6 @@ private:
 		VkAccessFlags2 to_flush_access = 0;
 		VkAccessFlags2 invalidated_in_stage[64] = {};
 		VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
-
-		bool locked_invalidation = false;
 	};
 
 	std::vector<PipelineEvent> physical_events;
@@ -1060,6 +1065,7 @@ private:
 		Vulkan::CommandBuffer::Type queue_type = Vulkan::CommandBuffer::Type::Count;
 		bool graphics = false;
 		bool active = false;
+		bool handled_invalidation = false;
 
 		TaskGroupHandle rendering_dependency;
 
@@ -1079,10 +1085,6 @@ private:
 	void physical_pass_enqueue_compute_commands(const PhysicalPass &pass, PassSubmissionState &state);
 
 	void physical_pass_handle_invalidate_barrier(const Barrier &barrier, PassSubmissionState &state, bool physical_graphics_queue);
-
-	void physical_pass_handle_invalidate_barrier_lookahead(PassSubmissionState &state,
-	                                                       bool physical_graphics,
-	                                                       const PhysicalPass &future);
 
 	void physical_pass_handle_external_acquire(const PhysicalPass &pass, PassSubmissionState &state);
 	void physical_pass_handle_signal(Vulkan::Device &device, const PhysicalPass &pass, PassSubmissionState &state);

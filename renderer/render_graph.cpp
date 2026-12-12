@@ -1423,6 +1423,7 @@ void RenderGraph::log()
 	for (auto &subpasses : physical_passes)
 	{
 		LOGI("Physical pass #%u:\n", unsigned(&subpasses - physical_passes.data()));
+		LOGI("  Last dependency pass #%d:\n", subpasses.last_physical_pass_dependency);
 
 		for (auto &barrier : subpasses.invalidate)
 		{
@@ -1744,12 +1745,17 @@ void RenderGraph::build_aliases()
 
 		for (unsigned i = 0; i < chain.size(); i++)
 		{
-			if (i + 1 < chain.size())
-				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.emplace_back(chain[i], chain[i + 1]);
-			else
-				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.emplace_back(chain[i], chain[0]);
-		}
+			unsigned last_used_pass = pass_range[chain[i]].last_used_pass();
 
+			if (i + 1 < chain.size())
+			{
+				unsigned next_first_used = pass_range[chain[i + 1]].first_used_pass();
+				physical_passes[last_used_pass].alias_transfer.emplace_back(chain[i], chain[i + 1]);
+				physical_passes[next_first_used].register_physical_pass_dependency(last_used_pass);
+			}
+			else
+				physical_passes[last_used_pass].alias_transfer.emplace_back(chain[i], chain[0]);
+		}
 	}
 }
 
@@ -1888,89 +1894,11 @@ void RenderGraph::physical_pass_invalidate_attachments_early()
 			physical_events[discard].layout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
-void RenderGraph::physical_pass_handle_invalidate_barrier_lookahead(
-	PassSubmissionState &state, bool physical_graphics, const PhysicalPass &future)
-{
-	VkPipelineStageFlags2 src_stage = 0;
-	VkAccessFlags2 src_access = 0;
-	VkPipelineStageFlags2 dst_stage = 0;
-	VkAccessFlags2 dst_access = 0;
-
-	const auto add_stages = [&](const auto &b)
-	{
-		src_stage |= b.srcStageMask;
-		src_access |= b.srcAccessMask;
-		dst_stage |= b.dstStageMask;
-		dst_access |= b.dstAccessMask;
-	};
-
-	// If a dependency is fragment stage, allow everything.
-	const auto expand_stages = [](VkPipelineStageFlags2 &stages)
-	{
-		constexpr VkPipelineStageFlags2 fragment_stage =
-				VK_PIPELINE_STAGE_ALL_GRAPHICS_BIT | VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
-				VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
-				VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT;
-
-		if ((stages & fragment_stage) != 0)
-			stages |= fragment_stage;
-	};
-
-	const auto expand_access = [](VkAccessFlags2 &access)
-	{
-		constexpr VkAccessFlags2 fragment_access =
-				VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
-				VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT |
-				VK_ACCESS_INPUT_ATTACHMENT_READ_BIT;
-
-		if ((access & fragment_access) != 0)
-			access |= fragment_access;
-	};
-
-	for (auto &b : state.global_barriers)
-		add_stages(b);
-	for (auto &b : state.buffer_barriers)
-		add_stages(b);
-	for (auto &b : state.image_barriers)
-		add_stages(b);
-
-	expand_stages(src_stage);
-	expand_stages(dst_stage);
-	expand_access(src_access);
-	expand_access(dst_access);
-
-	for (auto &barrier : future.invalidate)
-	{
-		auto &event = barrier.history ? physical_history_events[barrier.resource_index] :
-					  physical_events[barrier.resource_index];
-
-		// We've already looked at this resource for this pass. Only consider immediate use of a resource.
-		if (event.locked_invalidation || event.pipeline_barrier_src_stages == 0)
-			continue;
-
-		// Make sure we don't poison the barrier with unrelated stages.
-		bool src_stage_allowed = (event.pipeline_barrier_src_stages & src_stage) == event.pipeline_barrier_src_stages;
-		bool src_access_allowed = (event.to_flush_access & src_access) == event.to_flush_access;
-		bool dst_stage_allowed = (barrier.stages & dst_stage) == barrier.stages;
-		bool dst_access_allowed = (barrier.access & dst_access) == barrier.access;
-
-		if (src_stage_allowed && src_access_allowed && dst_stage_allowed && dst_access_allowed)
-			physical_pass_handle_invalidate_barrier(barrier, state, physical_graphics);
-
-		// Don't try to scan beyond the first physical pass.
-		event.locked_invalidation = true;
-
-		// We shouldn't try to hoist up semaphore waits since we may break cross-queue parallelization.
-	}
-}
-
 void RenderGraph::physical_pass_handle_invalidate_barrier(const Barrier &barrier, PassSubmissionState &state,
                                                           bool physical_graphics_queue)
 {
 	auto &event = barrier.history ? physical_history_events[barrier.resource_index] :
 	              physical_events[barrier.resource_index];
-	VK_ASSERT(!event.locked_invalidation);
-	event.locked_invalidation = true;
 
 	bool need_pipeline_barrier = false;
 	bool layout_change = false;
@@ -2338,24 +2266,42 @@ void RenderGraph::physical_pass_handle_cpu_timeline(Vulkan::Device &device_, uns
 
 	get_queue_type(state.queue_type, state.graphics, passes[physical_pass.passes.front()]->get_queue());
 
-	physical_pass_invalidate_attachments(physical_pass);
-
-	// Queue up invalidates and change layouts.
-	for (auto &barrier : physical_pass.invalidate)
-		physical_pass_handle_invalidate_barrier(barrier, state, state.graphics);
-
-	// If future passes need barriers that look basically the same as the barriers we're already queueing up.
-	for (size_t i = physical_pass_index + 1, n = physical_passes.size(); i < n; i++)
+	// It's possible we were hoisted already.
+	if (!state.handled_invalidation)
 	{
-		// Consider consider passes in the same queue.
-		Vulkan::CommandBuffer::Type queue_type;
-		bool graphics;
-		get_queue_type(queue_type, graphics, passes[physical_passes[i].passes.front()]->get_queue());
+		physical_pass_invalidate_attachments(physical_pass);
 
-		if (state.queue_type != queue_type)
-			continue;
+		// Queue up invalidates and change layouts.
+		for (auto &barrier : physical_pass.invalidate)
+			physical_pass_handle_invalidate_barrier(barrier, state, state.graphics);
 
-		physical_pass_handle_invalidate_barrier_lookahead(state, graphics, physical_passes[i]);
+		state.handled_invalidation = true;
+	}
+
+	if (!state.global_barriers.empty() || !state.buffer_barriers.empty() || !state.image_barriers.empty())
+	{
+		// We're emitting barriers. We can hoist barriers for subsequent passes.
+		// If future passes have pending invalidations, we should batch them up.
+		for (size_t i = physical_pass_index + 1, n = physical_passes.size(); i < n; i++)
+		{
+			auto &future = physical_passes[i];
+			if (pass_submission_state[i].handled_invalidation || future.last_physical_pass_dependency >= int(physical_pass_index))
+				continue;
+
+			// Only consider passes in the same queue.
+			Vulkan::CommandBuffer::Type queue_type;
+			bool graphics;
+			get_queue_type(queue_type, graphics, passes[future.passes.front()]->get_queue());
+
+			if (state.queue_type != queue_type)
+				continue;
+
+			physical_pass_invalidate_attachments(future);
+			for (auto &barrier : future.invalidate)
+				physical_pass_handle_invalidate_barrier(barrier, state, state.graphics);
+
+			pass_submission_state[i].handled_invalidation = true;
+		}
 	}
 
 	physical_pass_handle_external_acquire(physical_pass, state);
@@ -2416,11 +2362,6 @@ void RenderGraph::enqueue_render_pass(Vulkan::Device &device_, unsigned physical
 {
 	auto &physical_pass = physical_passes[physical_pass_index];
 	auto &state = pass_submission_state[physical_pass_index];
-
-	for (auto &res : physical_events)
-		res.locked_invalidation = false;
-	for (auto &res : physical_history_events)
-		res.locked_invalidation = false;
 
 	if (!physical_pass_requires_work(physical_pass))
 	{
@@ -3125,6 +3066,21 @@ void RenderGraph::bake()
 	// Also build virtual "transfer" barriers. These things only copy events over to other physical resources.
 	build_aliases();
 
+	// Propagate which physical passes we depend on.
+	// This allows us to hoist barriers as needed.
+	for (auto &physical_pass : physical_passes)
+	{
+		for (auto &pass : physical_pass.passes)
+		{
+			for (auto &dep_pass : pass_dependencies[pass])
+			{
+				unsigned physical_dep_pass = passes[dep_pass]->get_physical_pass_index();
+				if (physical_dep_pass != unsigned(&physical_pass - physical_passes.data()))
+					physical_pass.register_physical_pass_dependency(physical_dep_pass);
+			}
+		}
+	}
+
 	for (auto &physical_pass : physical_passes)
 		for (auto pass : physical_pass.passes)
 			passes[pass]->setup(*device);
@@ -3384,7 +3340,7 @@ void RenderGraph::build_physical_barriers()
 
 			VK_ASSERT(resource.final_layout != VK_IMAGE_LAYOUT_UNDEFINED);
 
-			unsigned index = unsigned(&resource - resource_state.data());
+			auto index = unsigned(&resource - resource_state.data());
 
 			physical_pass.invalidate.push_back(
 					{ index, resource.initial_layout, resource.invalidated_types, resource.invalidated_stages, false });

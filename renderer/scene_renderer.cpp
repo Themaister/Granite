@@ -582,8 +582,7 @@ const char *SceneTransformManager::get_ident() const
 
 Vulkan::CommandBuffer::Type SceneTransformManager::owning_queue_type() const
 {
-	if (device->get_resource_manager().get_mesh_encoding() == Vulkan::ResourceManager::MeshEncoding::MeshletDecoded &&
-	    device->get_device_features().rtas_features.accelerationStructure)
+	if (device->get_resource_manager().get_ray_tracing())
 	{
 		// If we're going to build acceleration structures, we better do that in async compute.
 		return Vulkan::CommandBuffer::Type::AsyncCompute;

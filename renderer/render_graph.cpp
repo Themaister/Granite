@@ -2078,6 +2078,9 @@ void RenderGraph::physical_pass_handle_signal(Vulkan::Device &device_, const Phy
 		state.proxy_semaphores[0] = device_.request_proxy_semaphore();
 		state.proxy_semaphores[1] = device_.request_proxy_semaphore();
 	}
+
+	if (state.need_submission_semaphore || !state.signal_external_locks.empty())
+		stats.num_submissions++;
 }
 
 void RenderGraph::physical_pass_handle_flush_barrier(const Barrier &barrier, PassSubmissionState &state)
@@ -2324,6 +2327,8 @@ void RenderGraph::physical_pass_handle_cpu_timeline(Vulkan::Device &device_, uns
 
 	if (!state.global_barriers.empty() || !state.buffer_barriers.empty() || !state.image_barriers.empty())
 	{
+		stats.num_barriers++;
+
 		// We're emitting barriers. We can hoist barriers for subsequent passes.
 		// If future passes have pending invalidations, we should batch them up.
 		for (size_t i = physical_pass_index + 1, n = physical_passes.size(); i < n; i++)
@@ -2529,9 +2534,15 @@ void RenderGraph::enqueue_render_passes(Vulkan::Device &device_, TaskComposer &c
 
 	// Batch up discards.
 	physical_pass_invalidate_attachments_early();
+	stats = {};
 
 	for (size_t i = 0; i < count; i++)
 		enqueue_render_pass(device_, i, composer);
+
+#if defined(VULKAN_DEBUG) && 0
+	LOGI("RenderGraph physical passes: %zu, barriers: %u, forced submits: %u\n", physical_passes.size(), stats.num_barriers,
+	     stats.num_submissions);
+#endif
 
 	for (size_t i = 0; i < count; i++)
 	{

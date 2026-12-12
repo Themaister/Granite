@@ -1077,6 +1077,12 @@ private:
 	};
 	std::vector<PassSubmissionState> pass_submission_state;
 
+	struct
+	{
+		unsigned num_submissions = 0;
+		unsigned num_barriers = 0;
+	} stats;
+
 	void enqueue_render_pass(Vulkan::Device &device, unsigned physical_pass_index, TaskComposer &composer);
 	void enqueue_swapchain_scale_pass(Vulkan::Device &device);
 	bool physical_pass_requires_work(const PhysicalPass &pass) const;

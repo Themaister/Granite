@@ -525,7 +525,7 @@ void RenderGraph::install_persistent_physical_buffer_resource(unsigned index, Vu
 {
 	if (index >= physical_buffers.size())
 		throw std::logic_error("Out of range.");
-	physical_buffers[index] = buffer;
+	physical_buffers[index] = std::move(buffer);
 }
 
 RenderPass &RenderGraph::add_pass(const std::string &name, RenderGraphQueueFlagBits queue)
@@ -1738,10 +1738,11 @@ void RenderGraph::build_aliases()
 		for (unsigned i = 0; i < chain.size(); i++)
 		{
 			if (i + 1 < chain.size())
-				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.push_back(std::make_pair(chain[i], chain[i + 1]));
+				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.emplace_back(chain[i], chain[i + 1]);
 			else
-				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.push_back(std::make_pair(chain[i], chain[0]));
+				physical_passes[pass_range[chain[i]].last_used_pass()].alias_transfer.emplace_back(chain[i], chain[0]);
 		}
+
 	}
 }
 
@@ -1773,13 +1774,6 @@ void RenderGraph::physical_pass_transfer_ownership(const PhysicalPass &pass)
 		for (auto &e : phys_events.invalidated_in_stage)
 			e = 0;
 
-		// If we have pending writes, we have a problem. We cannot safely alias unless we first flush caches,
-		// but we cannot flush caches from UNDEFINED layout.
-		// "Write-only" resources should be transient to begin with, and not hit this path.
-		// If required, we could inject a pipeline barrier here which flushes caches.
-		// Generally, the last pass a resource is used, it will be *read*, not written to.
-		assert(phys_events.to_flush_access == 0);
-		phys_events.to_flush_access = 0;
 		phys_events.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 	}
 }
@@ -2917,16 +2911,18 @@ void RenderGraph::reorder_passes(std::vector<unsigned> &flattened_passes)
 
 	std::vector<unsigned> unscheduled_passes;
 	unscheduled_passes.reserve(passes.size());
-	swap(flattened_passes, unscheduled_passes);
+	std::swap(flattened_passes, unscheduled_passes);
 
 	const auto schedule = [&](unsigned index) {
 		// Need to preserve the order of remaining elements.
-		flattened_passes.push_back(unscheduled_passes[index]);
-		std::move(unscheduled_passes.begin() + index + 1,
-		          unscheduled_passes.end(),
-		          unscheduled_passes.begin() + index);
-		unscheduled_passes.pop_back();
+		auto itr = unscheduled_passes.begin() + index;
+		flattened_passes.push_back(*itr);
+		unscheduled_passes.erase(itr);
 	};
+
+	// NOTE: The overlap factor was originally intended to extract optimal pipelining with VkEvent.
+	// VkEvent turned out to be a bit useless in practice, so what we want to optimize for here is deferring
+	// pipeline barriers for as long as possible.
 
 	schedule(0);
 	while (!unscheduled_passes.empty())
@@ -2950,10 +2946,12 @@ void RenderGraph::reorder_passes(std::vector<unsigned> &flattened_passes)
 		{
 			unsigned overlap_factor = 0;
 
+			unsigned current_pass = unscheduled_passes[i];
+
 			// Always try to merge passes if possible on tilers.
 			// This might not make sense on desktop however,
 			// so we can conditionally enable this path depending on our GPU.
-			if (pass_merge_dependencies[unscheduled_passes[i]].count(flattened_passes.back()))
+			if (pass_merge_dependencies[current_pass].count(flattened_passes.back()))
 			{
 				overlap_factor = ~0u;
 			}
@@ -2961,7 +2959,7 @@ void RenderGraph::reorder_passes(std::vector<unsigned> &flattened_passes)
 			{
 				for (auto itr = flattened_passes.rbegin(); itr != flattened_passes.rend(); ++itr)
 				{
-					if (depends_on_pass(unscheduled_passes[i], *itr))
+					if (depends_on_pass(current_pass, *itr))
 						break;
 					overlap_factor++;
 				}
@@ -2973,7 +2971,7 @@ void RenderGraph::reorder_passes(std::vector<unsigned> &flattened_passes)
 			bool possible_candidate = true;
 			for (unsigned j = 0; j < i; j++)
 			{
-				if (depends_on_pass(unscheduled_passes[i], unscheduled_passes[j]))
+				if (depends_on_pass(current_pass, unscheduled_passes[j]))
 				{
 					possible_candidate = false;
 					break;

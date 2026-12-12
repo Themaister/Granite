@@ -1706,13 +1706,20 @@ void RenderGraph::build_aliases()
 				if ((physical_dimensions[i].queues & (physical_dimensions[i].queues - 1)) != 0)
 					same_single_queue = false;
 
-				if (pass_range[i].disjoint_lifetime(pass_range[j]) && same_single_queue)
+				auto &alias_chain = alias_chains[j];
+
+				// Ensure that we're disjoint with all other aliasing uses.
+				bool valid_aliasing = same_single_queue && pass_range[i].disjoint_lifetime(pass_range[j]);
+				for (auto &chain : alias_chain)
+					valid_aliasing = valid_aliasing && pass_range[i].disjoint_lifetime(pass_range[chain]);
+
+				if (valid_aliasing)
 				{
 					// We can alias!
 					physical_aliases[i] = j;
-					if (alias_chains[j].empty())
-						alias_chains[j].push_back(j);
-					alias_chains[j].push_back(i);
+					if (alias_chain.empty())
+						alias_chain.push_back(j);
+					alias_chain.push_back(i);
 
 					// We might have different image usage, propagate this information.
 					auto merged_image_usage =

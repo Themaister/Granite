@@ -1057,7 +1057,8 @@ private:
 		Util::SmallVector<Vulkan::Semaphore> wait_semaphores;
 		Util::SmallVector<VkPipelineStageFlags2> wait_semaphore_stages;
 
-		Util::SmallVector<RenderPass::AccessedExternalLockInterface> external_locks;
+		Util::SmallVector<RenderPass::AccessedExternalLockInterface> wait_external_locks;
+		Util::SmallVector<RenderPass::AccessedExternalLockInterface> signal_external_locks;
 
 		Vulkan::Semaphore proxy_semaphores[2];
 		bool need_submission_semaphore = false;

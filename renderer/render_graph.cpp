@@ -1824,21 +1824,16 @@ void RenderGraph::PassSubmissionState::submit()
 		return;
 
 	auto &device_ = cmd->get_device();
-	bool has_foreign_external_lock = false;
 
-	for (auto &lock : external_locks)
+	for (auto &lock : wait_external_locks)
 	{
-		if (lock.iface->owning_queue_type() != queue_type)
+		VK_ASSERT(queue_type != lock.iface->owning_queue_type());
+		auto sem = lock.iface->external_acquire_semaphore(queue_type);
+		if (sem)
 		{
-			has_foreign_external_lock = true;
-			auto sem = lock.iface->external_acquire_semaphore(queue_type);
-			if (sem)
-			{
-				wait_semaphores.push_back(std::move(sem));
-
-				// We'll only get to wait on this once, so use all relevant stages.
-				wait_semaphore_stages.push_back(lock.iface->get_external_stages());
-			}
+			wait_semaphores.push_back(std::move(sem));
+			// We'll only get to wait on this once, so use all relevant stages.
+			wait_semaphore_stages.push_back(lock.iface->get_external_stages());
 		}
 	}
 
@@ -1846,14 +1841,14 @@ void RenderGraph::PassSubmissionState::submit()
 	for (size_t i = 0; i < num_semaphores; i++)
 		wait_for_semaphore_in_queue(device_, wait_semaphores[i], queue_type, wait_semaphore_stages[i]);
 
-	if (need_submission_semaphore || has_foreign_external_lock)
+	if (need_submission_semaphore || !signal_external_locks.empty())
 	{
 		Vulkan::Semaphore semaphores[3];
 
 		uint32_t sem_count = 0;
 		if (need_submission_semaphore)
 			sem_count += 2;
-		if (has_foreign_external_lock)
+		if (!signal_external_locks.empty())
 			sem_count += 1;
 
 		device_.submit(cmd, nullptr, sem_count, semaphores);
@@ -1864,12 +1859,14 @@ void RenderGraph::PassSubmissionState::submit()
 			*proxy_semaphores[1] = std::move(*semaphores[1]);
 		}
 
-		if (!external_locks.empty())
+		if (!signal_external_locks.empty())
 		{
 			auto &release_semaphore = semaphores[need_submission_semaphore ? 2 : 0];
-			for (auto &lock : external_locks)
-				if (lock.iface->owning_queue_type() != queue_type)
-					lock.iface->external_release_semaphore(release_semaphore);
+			for (auto &lock : signal_external_locks)
+			{
+				VK_ASSERT(lock.iface->owning_queue_type() != queue_type);
+				lock.iface->external_release_semaphore(release_semaphore);
+			}
 		}
 	}
 	else
@@ -2255,8 +2252,53 @@ void RenderGraph::physical_pass_handle_external_acquire(const PhysicalPass &phys
 	{
 		auto &locks = passes[pass_index]->get_lock_interfaces();
 		for (auto &lock : locks)
-			if (lock.iface)
-				state.external_locks.push_back(lock);
+		{
+			Vulkan::CommandBuffer::Type queue_type;
+			bool graphics;
+			get_queue_type(queue_type, graphics, passes[pass_index]->get_queue());
+
+			if (lock.iface && lock.iface->owning_queue_type() != queue_type)
+			{
+				bool is_first = true;
+				bool is_last = true;
+
+				// Don't want to spam signal an external lock interface if we can help it.
+				// It would force a flush every time.
+				// Better to just signal at the last point, since it implicitly consumes all.
+
+				// Could probably prebake this information, but meh.
+				for (auto &other_physical_pass : physical_passes)
+				{
+					if (&other_physical_pass == &physical_pass)
+						continue;
+
+					for (auto other_pass_index : other_physical_pass.passes)
+					{
+						Vulkan::CommandBuffer::Type other_queue_type;
+						get_queue_type(other_queue_type, graphics, passes[other_pass_index]->get_queue());
+						if (queue_type != other_queue_type)
+							continue;
+
+						auto &other_locks = passes[other_pass_index]->get_lock_interfaces();
+						for (auto &other_lock : other_locks)
+						{
+							if (other_lock.iface == lock.iface)
+							{
+								if (&physical_pass < &other_physical_pass)
+									is_last = false;
+								else
+									is_first = false;
+							}
+						}
+					}
+				}
+
+				if (is_first)
+					state.wait_external_locks.push_back(lock);
+				if (is_last)
+					state.signal_external_locks.push_back(lock);
+			}
+		}
 	}
 }
 
@@ -3840,7 +3882,9 @@ void RenderPassExternalLockInterface::release_internal(
 Vulkan::Semaphore RenderPassExternalLockInterface::external_acquire_semaphore(Vulkan::CommandBuffer::Type type)
 {
 	VK_ASSERT(type != owning_queue_type());
-	return acquire_semaphore;
+	Vulkan::Semaphore ret;
+	std::swap(ret, acquire_semaphore);
+	return ret;
 }
 
 void RenderPassExternalLockInterface::external_release_semaphore(Vulkan::Semaphore semaphore)

@@ -199,12 +199,14 @@ vec4 compute_spatial_variance()
 
 void load_inputs()
 {
+    ivec2 max_coord = ivec2(registers.resolution - 1.0);
+
     for (int y = 0; y < 2; y++)
     {
         for (int x = 0; x < 2; x++)
         {
             ivec2 coord = ivec2((gl_WorkGroupID.xy + uvec2(x, y)) * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy - 4);
-            coord = clamp(coord, ivec2(0), ivec2(registers.resolution - 1.0));
+            coord = clamp(coord, ivec2(0), max_coord);
 
             // Very large color values could overflow the computation.
             f16vec3 color = f16vec3(texelFetch(uInputColor, coord, 0).rgb);

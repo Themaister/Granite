@@ -66,16 +66,14 @@ vec3 accumulate_moments(vec3 moments, vec3 prev0, vec3 prev1, vec3 prev2, vec3 p
         moments = merge_moments(moments, prev3);
 
     // Limit how far we accumulate.
-    // The moment buffer is B10R11G11, which has largest integer we can use equal to 64.
-    if (moments.z > 64.0)
+    if (moments.z > 512.0)
     {
-        moments.y *= 64.0 / moments.z;
-        moments.z = 64.0;
+        moments.y *= 512.0 / moments.z;
+        moments.z = 512.0;
     }
 
     // Avoid quantizing to +inf just in case.
     // Might be relevant if we need to accumulate very high dynamic range.
-    // Worst case we can just use RGBA16F.
     moments.y = min(moments.y, 60000.0);
 
     variance = moments.z > 1.0 ? (moments.y / (moments.z - 1.0)) : 0.0;

@@ -1273,8 +1273,10 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 		const std::string &normal,
 		const std::string &mv)
 {
+	// B10R11G11 seems too problematic for denoiser.
+	// It's enough for shadow denoising I guess ...
 	AttachmentInfo moments_info;
-	moments_info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+	moments_info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
 	moments_info.size_class = InputRelative;
 	moments_info.size_relative_name = input;
 

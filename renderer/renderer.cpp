@@ -1366,7 +1366,8 @@ void SoftRTLightingRenderer::add_denoiser_passes(RenderGraph &graph, RenderConte
 void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		RenderGraph &graph, RenderContext &context,
 		const std::string &tag,
-		const std::string &output,
+		const std::string &output_diffuse,
+		const std::string &output_specular,
 		const std::string &depth,
 		const std::string &base_color,
 		const std::string &normal,
@@ -1379,6 +1380,11 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 	att_info.size_relative_name = depth;
 	att_info.aux_usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 
+	AttachmentInfo color_info = {};
+	color_info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+	color_info.size_class = SizeClass::InputRelative;
+	color_info.size_relative_name = depth;
+
 	// Trace and temporal accumulation.
 	{
 		auto &trace_pass = graph.add_pass(tagcat("restir-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
@@ -1388,7 +1394,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &pbr_input = trace_pass.add_texture_input(pbr);
 		auto &mv_input = trace_pass.add_texture_input(mv);
 		auto &trace_output = trace_pass.add_storage_texture_output(tagcat("restir-trace", tag), att_info);
-		auto &trace_output_hist = trace_pass.add_history_input(output);
+		auto &trace_output_hist = trace_pass.add_history_input(tagcat("restir", tag));
 		auto &normal_input_hist = trace_pass.add_history_input(normal);
 		auto &depth_input_hist = trace_pass.add_history_input(depth);
 
@@ -1485,7 +1491,9 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &normal_input = accumulate_pass.add_texture_input(normal);
 		auto &pbr_input = accumulate_pass.add_texture_input(pbr);
 		auto &trace_input = accumulate_pass.add_texture_input(tagcat("restir-trace", tag));
-		auto &trace_output = accumulate_pass.add_storage_texture_output(output, att_info);
+		auto &trace_output = accumulate_pass.add_storage_texture_output(tagcat("restir", tag), att_info);
+		auto &diff_output = accumulate_pass.add_storage_texture_output(output_diffuse, color_info);
+		auto &spec_output = accumulate_pass.add_storage_texture_output(output_specular, color_info);
 
 		accumulate_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
@@ -1495,6 +1503,8 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			auto &base_color_view = graph.get_physical_texture_resource(base_color_input);
 			auto &normal_view = graph.get_physical_texture_resource(normal_input);
 			auto &pbr_view = graph.get_physical_texture_resource(pbr_input);
+			auto &diff_view = graph.get_physical_texture_resource(diff_output);
+			auto &spec_view = graph.get_physical_texture_resource(spec_output);
 
 			cmd.set_program("builtin://shaders/lights/restir_update_reservoir_spatial.comp");
 
@@ -1524,6 +1534,9 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			cmd.set_texture(0, 3, normal_view);
 			cmd.set_texture(0, 4, pbr_view);
 			cmd.set_texture(0, 5, depth_view);
+
+			cmd.set_storage_texture(0, 6, diff_view);
+			cmd.set_storage_texture(0, 7, spec_view);
 
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
 		});
@@ -1809,28 +1822,14 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 
-#if 1
-	struct EnvironmentPush
+	// Pre-filtered light contribution. It needs to be done separately since denoising requires
+	// pre-modulated albedo.
+	if (light.environment_diffuse && light.environment_specular)
 	{
-		alignas(16) vec4 inv_view_proj_col2;
-		alignas(16) vec3 camera_pos;
-		alignas(16) vec3 camera_front;
-		alignas(16) vec3 environment_color;
-		uint32_t frame_seed;
-	} environment_push = {};
-
-	environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
-	environment_push.camera_pos = context.get_render_parameters().camera_position;
-	environment_push.camera_front = context.get_render_parameters().camera_front;
-	environment_push.environment_color = vec3(3, 4, 5);
-	environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
-	cmd.push_constants(&environment_push, 0, sizeof(environment_push));
-
-	if (light.environment_integral_reservoir)
-	{
-		cmd.set_texture(3, 4, *light.environment_integral_reservoir);
+		cmd.set_texture(3, 4, *light.environment_diffuse);
+		cmd.set_texture(3, 5, *light.environment_specular);
 		cmd.set_program("builtin://shaders/lights/directional.vert",
-		                "builtin://shaders/lights/restir_environment.frag");
+		                "builtin://shaders/lights/environment.frag");
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 	else
@@ -1839,6 +1838,22 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 		const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 		if (tlas)
 		{
+			struct EnvironmentPush
+			{
+				alignas(16) vec4 inv_view_proj_col2;
+				alignas(16) vec3 camera_pos;
+				alignas(16) vec3 camera_front;
+				alignas(16) vec3 environment_color;
+				uint32_t frame_seed;
+			} environment_push = {};
+
+			environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
+			environment_push.camera_pos = context.get_render_parameters().camera_position;
+			environment_push.camera_front = context.get_render_parameters().camera_front;
+			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
+			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
+
 			// Testing only for now.
 			GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
 			cmd.set_rtas(2, 0, *tlas);
@@ -1862,7 +1877,6 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 			}
 		}
 	}
-#endif
 }
 
 void ShaderSuiteResolver::init_shader_suite(Device &device, ShaderSuite &suite,

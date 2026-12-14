@@ -22,6 +22,9 @@ layout(set = 0, binding = 3) uniform texture2D uNormal;
 layout(set = 0, binding = 4) uniform texture2D uPBR;
 layout(set = 0, binding = 5) uniform texture2D uDepth;
 
+layout(set = 0, binding = 6) writeonly uniform image2D uDiffuse;
+layout(set = 0, binding = 7) writeonly uniform image2D uSpecular;
+
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
@@ -122,12 +125,21 @@ void main()
     // There's also apparently a paper to estimate the visibility from AMD from SIGGRAPH 2024,
     // but the paper is very confusing and I haven't found any concrete code samples to clear up said confusion.
 
+    mediump vec3 diffref = vec3(0.0);
+    mediump vec3 specref = vec3(0.0);
     if (is_reservoir_valid(reservoir))
+    {
         reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+        compute_lighting_separable(diffref, specref,
+                base_color, normal, mr.x, mr.y, pos, registers.camera_pos, registers.camera_front,
+                reservoir.dir, registers.environment_color * reservoir.W_y);
+    }
     else
         reservoir.W_y = 0.0;
 
     uvec2 enc = encode_reservoir(reservoir);
     imageStore(uSpatioTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), uvec4(enc, 0, 0));
+    imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref, 0.0));
+    imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref, 0.0));
 }
 

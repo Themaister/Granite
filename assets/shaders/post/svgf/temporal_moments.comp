@@ -48,6 +48,16 @@ vec3 merge_moments(vec3 a, vec3 b)
     return vec3(mean_ab, squared_ab, n_ab);
 }
 
+vec3 merge_moments(vec3 prev, float s)
+{
+    float old_m = prev.x;
+    float old_s = prev.y;
+    float sample_count = prev.z + 1.0;
+    float new_m = old_m + (s - old_m) / sample_count;
+    float new_s = old_s + (s - old_m) * (s - new_m);
+    return vec3(new_m, new_s, sample_count);
+}
+
 vec3 accumulate_moments(vec3 moments, vec3 prev, out float variance)
 {
     if (prev.z > 0.0)
@@ -55,7 +65,7 @@ vec3 accumulate_moments(vec3 moments, vec3 prev, out float variance)
     return moments;
 }
 
-vec3 accumulate_moments(vec3 moments, vec3 prev0, vec3 prev1, vec3 prev2, vec3 prev3, vec4 w, out float variance)
+vec3 accumulate_moments(float samp, vec3 prev0, vec3 prev1, vec3 prev2, vec3 prev3, vec4 w, out float variance)
 {
     // This could give us fractional sample count, but it should be approximately fine :')
     prev0.yz *= w.x;
@@ -63,26 +73,26 @@ vec3 accumulate_moments(vec3 moments, vec3 prev0, vec3 prev1, vec3 prev2, vec3 p
     prev2.yz *= w.z;
     prev3.yz *= w.w;
 
-    if (prev0.z > 0.0)
-        moments = merge_moments(moments, prev0);
-    if (prev1.z > 0.0)
-        moments = merge_moments(moments, prev1);
-    if (prev2.z > 0.0)
-        moments = merge_moments(moments, prev2);
-    if (prev3.z > 0.0)
-        moments = merge_moments(moments, prev3);
+    prev0.x *= prev0.z;
+    prev1.x *= prev1.z;
+    prev2.x *= prev2.z;
+    prev3.x *= prev3.z;
+
+    vec3 moments = prev0 + prev1 + prev2 + prev3;
+    moments.x /= max(moments.z, 1e-6);
+
+    moments = merge_moments(moments, samp);
 
     // Limit how far we accumulate.
-    if (moments.z > 512.0)
+    if (moments.z > 256.0)
     {
-        moments.y *= 512.0 / moments.z;
-        moments.z = 512.0;
+        moments.y *= 256.0 / moments.z;
+        moments.z = 256.0;
     }
 
     // Avoid quantizing to +inf just in case.
     // Might be relevant if we need to accumulate very high dynamic range.
     moments.y = min(moments.y, 60000.0);
-
     variance = moments.z > 1.0 ? (moments.y / (moments.z - 1.0)) : 0.0;
     return moments;
 }
@@ -307,7 +317,7 @@ void main()
     if (registers.first_frame == 0)
     {
 #if 1
-        moments = accumulate_moments(moments, moments00, moments01, moments10, moments11, w, luma_variance);
+        moments = accumulate_moments(color_luminance.a, moments00, moments01, moments10, moments11, w, luma_variance);
 #else
         moments = accumulate_moments(moments, moments_prev, luma_variance);
 #endif
@@ -318,6 +328,10 @@ void main()
 
     vec3 color = mix(history, color_luminance.rgb, mix(0.05, 1.0, history_weight));
 
+#if 1
+    color = color_luminance.rgb;
+#endif
+
     // When we don't have much faith in temporal moments, fall back to spatial variance estimate.
     // Boost variance on first frames.
     if (moments.z < 16.0)
@@ -326,6 +340,11 @@ void main()
         luma_variance = max(luma_variance, spatial_variance.w);
         luma_variance *= variance_boost;
     }
+
+#if 0
+    color.rg = 10.0 * mv;
+    color.b = 0.0;
+#endif
 
     imageStore(uMoments, ivec2(gl_GlobalInvocationID.xy), vec4(moments, 0.0));
     imageStore(uTemporalColorVariance, ivec2(gl_GlobalInvocationID.xy), vec4(color, luma_variance));

@@ -1311,6 +1311,8 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 		samp_info.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
 		samp_info.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
 		samp_info.border_color = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+		samp_info.mag_filter = VK_FILTER_LINEAR;
+		samp_info.min_filter = VK_FILTER_LINEAR;
 		auto sampler = graph.get_device().create_sampler(samp_info);
 
 		temporal_pass.set_build_render_pass([&, sampler](CommandBuffer &cmd)

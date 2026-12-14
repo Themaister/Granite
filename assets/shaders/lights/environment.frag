@@ -31,4 +31,6 @@ void main()
             base_color_ambient.rgb, mr.x,
             texelFetch(uDiffuse, ivec2(gl_FragCoord.xy), 0).rgb,
             texelFetch(uSpecular, ivec2(gl_FragCoord.xy), 0).rgb);
+
+    FragColor = texelFetch(uDiffuse, ivec2(gl_FragCoord.xy), 0).aaa;
 }

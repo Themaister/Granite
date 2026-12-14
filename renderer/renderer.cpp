@@ -1264,12 +1264,108 @@ static inline std::string tagcat(const std::string &a, const std::string &b)
 	return a + "-" + b;
 }
 
-void SoftRTLightingRenderer::add_denoiser_passes(RenderGraph &graph, RenderContext &context,
-                                                const std::string &tag,
-                                                const std::string &output,
-                                                const std::string &binary_result_buffer,
-                                                const std::string &depth, const std::string &normal,
-                                                const std::string &mv)
+void SoftRTLightingRenderer::add_svgf_denoiser_passes(
+		RenderGraph &graph, RenderContext &context,
+		const std::string &tag,
+		const std::string &output,
+		const std::string &input,
+		const std::string &depth,
+		const std::string &normal,
+		const std::string &mv)
+{
+	AttachmentInfo moments_info;
+	moments_info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+	moments_info.size_class = InputRelative;
+	moments_info.size_relative_name = input;
+
+	AttachmentInfo color_variance_info;
+	color_variance_info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+	color_variance_info.size_class = InputRelative;
+	color_variance_info.size_relative_name = input;
+
+	// Temporal pass.
+	{
+		auto &temporal_pass = graph.add_pass(tagcat("svgf-temporal", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &moments = temporal_pass.add_storage_texture_output(tagcat("svgf-moments", tag), moments_info);
+		auto &moments_hist = temporal_pass.add_history_input(tagcat("svgf-moments", tag));
+
+		auto &depth_input = temporal_pass.add_texture_input(depth);
+		auto &depth_hist = temporal_pass.add_history_input(depth);
+
+#if 0
+		auto &color_variance = temporal_pass.add_storage_texture_output(tagcat("svgf-color-variance", tag), color_variance_info);
+		auto &color_variance_hist = temporal_pass.add_history_input(tagcat("svgf-color-variance", tag));
+#else
+		auto &color_variance = temporal_pass.add_storage_texture_output(output, color_variance_info);
+		auto &color_variance_hist = temporal_pass.add_history_input(output);
+#endif
+
+		auto &mv_input = temporal_pass.add_texture_input(mv);
+		auto &color_input = temporal_pass.add_texture_input(input);
+
+		SamplerCreateInfo samp_info = {};
+		samp_info.address_mode_u = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+		samp_info.address_mode_v = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+		samp_info.address_mode_w = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_BORDER;
+		samp_info.border_color = VK_BORDER_COLOR_FLOAT_TRANSPARENT_BLACK;
+		auto sampler = graph.get_device().create_sampler(samp_info);
+
+		temporal_pass.set_build_render_pass([&, sampler](CommandBuffer &cmd)
+		{
+			cmd.set_program("builtin://shaders/post/svgf/temporal_moments.comp");
+
+			auto *moments_hist_view = graph.get_physical_history_texture_resource(moments_hist);
+			auto &moments_view = graph.get_physical_texture_resource(moments);
+
+			auto *color_variance_hist_view = graph.get_physical_history_texture_resource(color_variance_hist);
+			auto &color_variance_view = graph.get_physical_texture_resource(color_variance);
+
+			auto *depth_hist_view = graph.get_physical_history_texture_resource(depth_hist);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+
+			auto &mv_view = graph.get_physical_texture_resource(mv_input);
+			auto &input_view = graph.get_physical_texture_resource(color_input);
+
+			cmd.set_texture(0, 0, moments_hist_view ? *moments_hist_view : input_view, *sampler);
+			cmd.set_storage_texture(0, 1, moments_view);
+			cmd.set_texture(0, 2, color_variance_hist_view ? *color_variance_hist_view : input_view, *sampler);
+			cmd.set_texture(0, 3, input_view);
+			cmd.set_storage_texture(0, 4, color_variance_view);
+			cmd.set_texture(0, 5, depth_view, *sampler);
+			cmd.set_texture(0, 6, depth_hist_view ? *depth_hist_view : depth_view, *sampler);
+			cmd.set_texture(0, 7, mv_view, *sampler);
+
+			struct UBO
+			{
+				mat4 inv_view_projection;
+				mat4 reprojection;
+				vec2 inv_resolution;
+				vec2 resolution;
+				int32_t first_frame;
+			};
+			auto *ubo = cmd.allocate_typed_constant_data<UBO>(0, 8, 1);
+			ubo->inv_view_projection = context.get_render_parameters().inv_view_projection;
+			ubo->reprojection = context.get_render_parameters().prev_view_projection *
+			                    context.get_render_parameters().inv_view_projection;
+			ubo->inv_resolution.x = 1.0f / float(input_view.get_view_width());
+			ubo->inv_resolution.y = 1.0f / float(input_view.get_view_height());
+			ubo->resolution.x = float(input_view.get_view_width());
+			ubo->resolution.y = float(input_view.get_view_height());
+			ubo->first_frame = int(color_variance_hist_view == nullptr);
+
+			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
+		});
+	}
+
+}
+
+void SoftRTLightingRenderer::add_binary_denoiser_passes(RenderGraph &graph, RenderContext &context,
+                                                        const std::string &tag,
+                                                        const std::string &output,
+                                                        const std::string &binary_result_buffer,
+                                                        const std::string &depth, const std::string &normal,
+                                                        const std::string &mv)
 {
 	AttachmentInfo shadowmap_u8;
 	shadowmap_u8.format = VK_FORMAT_R8_UNORM;
@@ -1492,8 +1588,14 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &pbr_input = accumulate_pass.add_texture_input(pbr);
 		auto &trace_input = accumulate_pass.add_texture_input(tagcat("restir-trace", tag));
 		auto &trace_output = accumulate_pass.add_storage_texture_output(tagcat("restir", tag), att_info);
+
+#if 0
 		auto &diff_output = accumulate_pass.add_storage_texture_output(output_diffuse, color_info);
 		auto &spec_output = accumulate_pass.add_storage_texture_output(output_specular, color_info);
+#else
+		auto &diff_output = accumulate_pass.add_storage_texture_output(tagcat("restir-diffuse", tag), color_info);
+		auto &spec_output = accumulate_pass.add_storage_texture_output(tagcat("restir-specular", tag), color_info);
+#endif
 
 		accumulate_pass.set_build_render_pass([&](CommandBuffer &cmd)
 		{
@@ -1541,6 +1643,15 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
 		});
 	}
+
+	// Add SVGF.
+	{
+		add_svgf_denoiser_passes(graph, context, tagcat(tag, "diffuse"), output_diffuse,
+		                         tagcat("restir-diffuse", tag), depth, normal, mv);
+
+		add_svgf_denoiser_passes(graph, context, tagcat(tag, "specular"), output_specular,
+								 tagcat("restir-specular", tag), depth, normal, mv);
+	}
 }
 
 void SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, Scene &scene, RenderContext &context,
@@ -1578,7 +1689,7 @@ void SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, S
 										   RenderPassCreator::MATERIAL_BIT);
 	}
 
-	add_denoiser_passes(graph, context, "ao", output, "ao-trace", depth, normal, mv);
+	add_binary_denoiser_passes(graph, context, "ao", output, "ao-trace", depth, normal, mv);
 }
 
 void SoftRTLightingRenderer::add_directional_shadows_pass_rt(
@@ -1616,7 +1727,7 @@ void SoftRTLightingRenderer::add_directional_shadows_pass_rt(
 		                                   RenderPassCreator::MATERIAL_BIT);
 	}
 
-	add_denoiser_passes(graph, context, "directional", output, "shadow-trace", depth, normal, mv);
+	add_binary_denoiser_passes(graph, context, "directional", output, "shadow-trace", depth, normal, mv);
 }
 
 void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const RenderContext &context,

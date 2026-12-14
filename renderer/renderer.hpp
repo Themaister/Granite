@@ -273,13 +273,19 @@ private:
 	                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
 	                                        const Vulkan::ImageView &normal);
 
-	static void add_denoiser_passes(RenderGraph &graph, RenderContext &context,
-	                                const std::string &tag,
-	                                const std::string &output,
-	                                const std::string &binary_result_buffer,
-	                                const std::string &depth, const std::string &normal,
-	                                const std::string &mv);
+	static void add_binary_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                       const std::string &tag,
+	                                       const std::string &output,
+	                                       const std::string &binary_result_buffer,
+	                                       const std::string &depth, const std::string &normal,
+	                                       const std::string &mv);
 
+	static void add_svgf_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                     const std::string &tag,
+	                                     const std::string &output,
+	                                     const std::string &input,
+	                                     const std::string &depth, const std::string &normal,
+	                                     const std::string &mv);
 
 	struct TileClassificationResources
 	{

@@ -94,6 +94,8 @@ void main()
     if (depth == 0.0)
     {
         imageStore(uSpatioTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), uvec4(0));
+        imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
+        imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
         return;
     }
 
@@ -102,6 +104,7 @@ void main()
 
     sample_reservoir(reservoir, winning_p_hat, pos, base_color, normal, mr, depth, 0, 0);
 
+    #if 0
     // A gentler introduction to ReSTIR uses 5 neighborhood samples, sampled at random
     // with a fairly large radius.
     // Using 3x3 neighborhood seems to create very blotchy artifacts.
@@ -118,6 +121,7 @@ void main()
         offset = roundEven(offset);
         sample_reservoir(reservoir, winning_p_hat, pos, base_color, normal, mr, depth, int(offset.x), int(offset.y));
     }
+    #endif
 
     // TODO: We may want to recompute visibility a second time.
     // We've picked a direction that we hope is in light, but it might not actually be in light,

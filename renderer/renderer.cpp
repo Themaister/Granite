@@ -1341,6 +1341,7 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 				mat4 inv_view_projection;
 				mat4 reprojection;
 				vec2 inv_resolution;
+				uvec2 resolution_minus_1;
 				vec2 resolution;
 				int32_t first_frame;
 			};
@@ -1350,6 +1351,8 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 			                    context.get_render_parameters().inv_view_projection;
 			ubo->inv_resolution.x = 1.0f / float(input_view.get_view_width());
 			ubo->inv_resolution.y = 1.0f / float(input_view.get_view_height());
+			ubo->resolution_minus_1.x = input_view.get_view_width() - 1;
+			ubo->resolution_minus_1.y = input_view.get_view_height() - 1;
 			ubo->resolution.x = float(input_view.get_view_width());
 			ubo->resolution.y = float(input_view.get_view_height());
 			ubo->first_frame = int(color_variance_hist_view == nullptr);

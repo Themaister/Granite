@@ -21,6 +21,7 @@ layout(set = 0, binding = 8) uniform UBO
     mat4 inv_view_projection;
     mat4 reprojection;
     vec2 inv_resolution;
+    ivec2 resolution_minus_1;
     vec2 resolution;
     int first_frame;
 } registers;
@@ -92,10 +93,10 @@ void sample_nearest_motion_vector(out float center_depth, out vec2 mv)
     vec2 depths1 = textureGatherOffset(uDepth, gather_coord, ivec2(1)).xz;
 
     vec3 mvx0 = textureGather(uMV, gather_coord, 0).xyz;
-    vec2 mvx1 = textureGatherOffset(uDepth, gather_coord, ivec2(1), 0).xz;
+    vec2 mvx1 = textureGatherOffset(uMV, gather_coord, ivec2(1), 0).xz;
 
     vec3 mvy0 = textureGather(uMV, gather_coord, 1).xyz;
-    vec2 mvy1 = textureGatherOffset(uDepth, gather_coord, ivec2(1), 1).xz;
+    vec2 mvy1 = textureGatherOffset(uMV, gather_coord, ivec2(1), 1).xz;
 
     center_depth = depths0.y;
     mv = vec2(mvx0.y, mvy0.y);
@@ -117,13 +118,13 @@ void sample_nearest_motion_vector(out float center_depth, out vec2 mv)
     if (depths1.x > closest_depth)
     {
         closest_depth = depths1.x;
-        mv = vec2(mvy1.x, mvy1.x);
+        mv = vec2(mvx1.x, mvy1.x);
     }
 
     if (depths1.y > closest_depth)
     {
         closest_depth = depths1.y;
-        mv = vec2(mvy1.y, mvy1.y);
+        mv = vec2(mvx1.y, mvy1.y);
     }
 }
 
@@ -153,12 +154,12 @@ const float weights[9] = float[](0.0162, 0.0541, 0.1216, 0.1946, 0.2270, 0.1946,
 // This is probably good enough. This method is separable at least, bilateral is not and would be way more expensive.
 vec4 compute_spatial_variance()
 {
-    vec4 moment1 = vec4(0.0);
-    vec4 moment2 = vec4(0.0);
-
     [[unroll]]
     for (int iter = 0; iter < 2; iter++)
     {
+        vec4 moment1 = vec4(0.0);
+        vec4 moment2 = vec4(0.0);
+
         [[unroll]]
         for (int i = 0; i <= 8; i++)
         {
@@ -177,8 +178,8 @@ vec4 compute_spatial_variance()
 
     barrier();
 
-    moment1 = vec4(0.0);
-    moment2 = vec4(0.0);
+    vec4 moment1 = vec4(0.0);
+    vec4 moment2 = vec4(0.0);
 
     [[unroll]]
     for (int i = 0; i <= 8; i++)
@@ -199,14 +200,12 @@ vec4 compute_spatial_variance()
 
 void load_inputs()
 {
-    ivec2 max_coord = ivec2(registers.resolution - 1.0);
-
     for (int y = 0; y < 2; y++)
     {
         for (int x = 0; x < 2; x++)
         {
             ivec2 coord = ivec2((gl_WorkGroupID.xy + uvec2(x, y)) * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy - 4);
-            coord = clamp(coord, ivec2(0), max_coord);
+            coord = clamp(coord, ivec2(0), registers.resolution_minus_1);
 
             // Very large color values could overflow the computation.
             f16vec3 color = f16vec3(texelFetch(uInputColor, coord, 0).rgb);
@@ -236,16 +235,15 @@ void main()
     vec2 mv;
     sample_nearest_motion_vector(depth, mv);
 
-    vec2 ndc = 2.0 * (vec2(gl_GlobalInvocationID.xy) + 0.5) - 1.0;
+    vec2 ndc = 2.0 * (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution - 1.0;
     vec4 ndc4 = vec4(ndc, depth, 1.0);
-    vec4 clip = registers.inv_view_projection * ndc4;
-    vec3 world_pos = clip.xyz / clip.w;
-
     vec4 reprojected_clip = registers.reprojection * ndc4;
     float reprojected_z = reprojected_clip.z / reprojected_clip.w;
 
-    vec2 history_uv = vec2(gl_GlobalInvocationID.xy) - mv;
-    vec2 center_uv = history_uv + 1.0;
+    // Ensure that 0 motion is snapped to zero motion.
+    vec2 rounded_mv = roundEven(mv * (registers.resolution * 256.0)) / 256.0;
+
+    vec2 center_uv = vec2(gl_GlobalInvocationID.xy) + 1.0 - rounded_mv;
     vec2 snapped_uv = floor(center_uv);
     vec2 bilinear_weights = center_uv - snapped_uv;
     vec2 gather_uv = snapped_uv * registers.inv_resolution;
@@ -281,8 +279,14 @@ void main()
     float history_b = dot(history_color_b, w) * w_scale;
     vec3 history = vec3(history_r, history_g, history_b);
 
+    if (w_sum == 0.0)
+        history = color_luminance.rgb;
+
+    // TODO: History rejection based on variance clipping doesn't seem to work well at all really ...
+#if 0
     vec3 sigma = sqrt(spatial_variance.rgb);
-    history = clamp(history, color_luminance.rgb - 0.5 * sigma, color_luminance.rgb + 0.5 * sigma);
+    history = clamp(history, color_luminance.rgb - 2.0 * sigma, color_luminance.rgb + 2.0 * sigma);
+#endif
 
     // TODO: Scale how much we trust history moments by history rejection?
     // Could scale moment accumulation eights by F(luma(history) - luma(color), spatial_luma_variance).
@@ -294,6 +298,7 @@ void main()
 
     // Perform the temporal blend. From FFX shadow denoiser.
     float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
+
     vec3 color = mix(history, color_luminance.rgb, mix(0.05, 1.0, history_weight));
 
     // When we don't have much faith in temporal moments, fall back to spatial variance estimate.

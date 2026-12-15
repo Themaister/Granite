@@ -1285,6 +1285,11 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 	color_variance_info.size_class = InputRelative;
 	color_variance_info.size_relative_name = input;
 
+	AttachmentInfo filter_output_info;
+	filter_output_info.format = VK_FORMAT_R16G16B16A16_SFLOAT;
+	filter_output_info.size_class = InputRelative;
+	filter_output_info.size_relative_name = input;
+
 	// Temporal pass.
 	{
 		auto &temporal_pass = graph.add_pass(tagcat("svgf-temporal", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
@@ -1295,13 +1300,10 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 		auto &depth_input = temporal_pass.add_texture_input(depth);
 		auto &depth_hist = temporal_pass.add_history_input(depth);
 
-#if 0
 		auto &color_variance = temporal_pass.add_storage_texture_output(tagcat("svgf-color-variance", tag), color_variance_info);
-		auto &color_variance_hist = temporal_pass.add_history_input(tagcat("svgf-color-variance", tag));
-#else
-		auto &color_variance = temporal_pass.add_storage_texture_output(output, color_variance_info);
-		auto &color_variance_hist = temporal_pass.add_history_input(output);
-#endif
+
+		// Feed back the output of the first filter pass.
+		auto &color_variance_hist = temporal_pass.add_history_input(tagcat("svgf-pass0", tag));
 
 		auto &mv_input = temporal_pass.add_texture_input(mv);
 		auto &color_input = temporal_pass.add_texture_input(input);
@@ -1365,6 +1367,75 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 		});
 	}
 
+	// EAW passes
+	{
+		auto &eaw_pass = graph.add_pass(tagcat("svgf-filter", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+
+		auto &color_variance = eaw_pass.add_texture_input(tagcat("svgf-color-variance", tag));
+		auto &depth_input = eaw_pass.add_texture_input(depth);
+		auto &normal_input = eaw_pass.add_texture_input(normal);
+
+		auto &output0 = eaw_pass.add_storage_texture_output(tagcat("svgf-pass0", tag), filter_output_info);
+		auto &output1 = eaw_pass.add_storage_texture_output(tagcat("svgf-pass1", tag), filter_output_info);
+		auto &output2 = eaw_pass.add_storage_texture_output(output, filter_output_info);
+		output0.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
+		output1.add_image_usage(VK_IMAGE_USAGE_SAMPLED_BIT);
+
+		eaw_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			cmd.set_program("builtin://shaders/post/svgf/variance_guided_filter.comp");
+			cmd.set_specialization_constant_mask(0x7);
+
+			auto &input_view = graph.get_physical_texture_resource(color_variance);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			auto &normal_view = graph.get_physical_texture_resource(normal_input);
+			auto &output0_view = graph.get_physical_texture_resource(output0);
+			auto &output1_view = graph.get_physical_texture_resource(output1);
+			auto &output2_view = graph.get_physical_texture_resource(output2);
+
+			struct Push
+			{
+				uvec2 resolution_minus_1;
+			} push = {};
+			push.resolution_minus_1.x = input_view.get_view_width() - 1;
+			push.resolution_minus_1.y = input_view.get_view_height() - 1;
+			cmd.push_constants(&push, 0, sizeof(push));
+
+			cmd.set_texture(0, 1, depth_view);
+			cmd.set_texture(0, 2, normal_view);
+
+
+			// Pass 0 - Step 1
+			cmd.set_texture(0, 0, input_view);
+			cmd.set_storage_texture(0, 3, output0_view);
+			cmd.set_specialization_constant(0, 8);
+			cmd.set_specialization_constant(1, 8);
+			cmd.set_specialization_constant(2, 1);
+			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
+
+			cmd.image_barrier(output0_view.get_image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+			                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+			// Pass 1 - Step 2
+			cmd.set_storage_texture(0, 3, output1_view);
+			cmd.set_texture(0, 0, output0_view);
+			cmd.set_specialization_constant(2, 2);
+			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
+
+			cmd.image_barrier(output1_view.get_image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
+							  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+							  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+			// Pass 2 - Step 4
+			cmd.set_storage_texture(0, 3, output2_view);
+			cmd.set_texture(0, 0, output1_view);
+			cmd.set_specialization_constant(0, 16);
+			cmd.set_specialization_constant(1, 16);
+			cmd.set_specialization_constant(2, 4);
+			cmd.dispatch((input_view.get_view_width() + 15) / 16, (input_view.get_view_height() + 15) / 16, 1);
+		});
+	}
 }
 
 void SoftRTLightingRenderer::add_binary_denoiser_passes(RenderGraph &graph, RenderContext &context,

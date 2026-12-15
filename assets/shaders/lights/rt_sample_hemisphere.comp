@@ -46,10 +46,11 @@ layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
     TexturedAttr data[];
 } attrs;
 
-rayQueryEXT GLOBAL_RAY_QUERY;
-#include "rt_ray_query.h"
+#define LIGHTING_H_MINIMAL
 #define COSINE_HEMISPHERE_PRE_WEIGHTED
 #include "lighting.h"
+rayQueryEXT GLOBAL_RAY_QUERY;
+#include "rt_ray_query.h"
 
 layout(set = 0, binding = 6) uniform texture2D uBaseColor;
 layout(set = 0, binding = 7) uniform texture2D uNormal;
@@ -96,22 +97,47 @@ void main()
         return;
     }
 
-    // Importance sample. The importance sampling is biased for diffuse I suppose ...
-    vec3 dir = ray_query_sample_hemisphere(normal, seed);
+    const int N = 2;
 
-    bool visible = ray_query_sample_shadow(pos + 0.002 * normal, dir, 0.0, 1e6);
+    mediump vec3 diffref_sum = vec3(0.0);
+    mediump vec3 specref_sum = vec3(0.0);
 
-    mediump vec3 diffref = vec3(0.0);
-    mediump vec3 specref = vec3(0.0);
-
-    if (visible)
+    for (int i = 0; i < N; i++)
     {
-        compute_lighting_separable(diffref, specref,
-                base_color, normal, mr.x, mr.y, pos, registers.camera_pos, registers.camera_front,
-                dir, registers.environment_color);
+#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+        // Importance sample. The importance sampling is biased for diffuse I suppose ...
+        vec3 dir = ray_query_sample_hemisphere(normal, seed);
+#else
+        vec3 dir = ray_query_sample_hemisphere_uniform(normal, seed);
+#endif
+
+        bool visible = ray_query_sample_shadow(pos + 0.002 * normal, dir, 0.0, 1e6);
+
+        mediump vec3 diffref = vec3(0.0);
+        mediump vec3 specref = vec3(0.0);
+
+        if (visible)
+        {
+            compute_lighting_separable(diffref, specref,
+                    base_color, normal, mr.x, mr.y, pos, registers.camera_pos, registers.camera_front,
+                    dir, registers.environment_color);
+
+            diffref_sum += diffref;
+            specref_sum += specref;
+        }
     }
 
-    imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref, 0.0));
-    imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref, 0.0));
+#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+    // p(x) = cos / pi. We cancel out the cos term when sampling.
+    diffref_sum /= float(N);
+    specref_sum /= float(N);
+#else
+    // p(x) = 1 / (2 * pi).
+    diffref_sum *= 2.0 * PI / float(N);
+    specref_sum *= 2.0 * PI / float(N);
+#endif
+
+    imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref_sum, 0.0));
+    imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref_sum, 0.0));
 }
 

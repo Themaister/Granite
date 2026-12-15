@@ -104,7 +104,7 @@ void main()
 
     sample_reservoir(reservoir, winning_p_hat, pos, base_color, normal, mr, depth, 0, 0);
 
-#if 0
+#if 1
     // A gentler introduction to ReSTIR uses 5 neighborhood samples, sampled at random
     // with a fairly large radius.
     // Using 3x3 neighborhood seems to create very blotchy artifacts.

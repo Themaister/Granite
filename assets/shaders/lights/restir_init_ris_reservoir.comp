@@ -126,7 +126,7 @@ void main()
         }
     }
 
-#if 0
+#if 1
     if (registers.history_valid != 0)
     {
         vec2 uv = vec2(gl_GlobalInvocationID.xy) + 0.5;

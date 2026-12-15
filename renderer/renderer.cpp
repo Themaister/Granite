@@ -1579,8 +1579,14 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		auto &base_color_input = trace_pass.add_texture_input(base_color);
 		auto &normal_input = trace_pass.add_texture_input(normal);
 		auto &pbr_input = trace_pass.add_texture_input(pbr);
+
+#if 0
+		auto &diffuse_output = trace_pass.add_storage_texture_output(output_diffuse, color_info);
+		auto &specular_output = trace_pass.add_storage_texture_output(output_specular, color_info);
+#else
 		auto &diffuse_output = trace_pass.add_storage_texture_output(tagcat("hemisphere-diffuse", tag), color_info);
 		auto &specular_output = trace_pass.add_storage_texture_output(tagcat("hemisphere-specular", tag), color_info);
+#endif
 
 		diffuse_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		specular_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
@@ -1640,7 +1646,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.environment_color = vec3(1);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
 			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
@@ -1651,6 +1657,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 	}
 
 	// Add SVGF.
+#if 1
 	{
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "diffuse"), output_diffuse,
 								 tagcat("hemisphere-diffuse", tag), depth, normal, mv);
@@ -1658,6 +1665,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "specular"), output_specular,
 								 tagcat("hemisphere-specular", tag), depth, normal, mv);
 	}
+#endif
 }
 
 void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(

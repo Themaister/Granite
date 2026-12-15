@@ -1,7 +1,11 @@
 #ifndef LIGHTING_H_
 #define LIGHTING_H_
 
+#ifdef LIGHTING_H_MINIMAL
+#include "pbr.h"
+#else
 #include "lighting_resources.h"
+#endif
 
 mediump vec3 compute_lighting_prefiltered(
 		mediump vec3 material_base_color,
@@ -51,16 +55,17 @@ void compute_lighting_separable(out mediump vec3 diffref, out mediump vec3 specr
 #ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
 	const mediump float NoL_lighting_term = 1.0;
 #else
-	mediump float NoL_lighting_term = NoL;
+	mediump float NoL_lighting_term = NoL / PI;
 #endif
 
 	mediump vec3 F0 = compute_F0(material_base_color, material_metallic);
 	mediump vec3 specular_fresnel = fresnel(F0, HoV);
 
 	specref = light_color * NoL_lighting_term * shadow_term * cook_torrance_specular(N, H, NoL, NoV, specular_fresnel, roughness);
-	diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel) * (1.0 / PI);
+	diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel);
 }
 
+#ifndef LIGHTING_H_MINIMAL
 mediump vec3 compute_lighting(
 		mediump vec3 material_base_color,
 		mediump vec3 material_normal,
@@ -116,5 +121,6 @@ mediump vec3 compute_lighting(
 
 	return lighting;
 }
+#endif
 
 #endif

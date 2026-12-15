@@ -264,6 +264,16 @@ public:
 	                                                   const std::string &pbr,
 	                                                   const std::string &mv);
 
+	static void add_environment_hemisphere_sample_pass(RenderGraph &graph, RenderContext &context,
+	                                                   const std::string &tag,
+	                                                   const std::string &output_diffuse,
+	                                                   const std::string &output_specular,
+	                                                   const std::string &depth,
+	                                                   const std::string &base_color,
+	                                                   const std::string &normal,
+	                                                   const std::string &pbr,
+	                                                   const std::string &mv);
+
 private:
 
 	static void render_directional_shadows_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,

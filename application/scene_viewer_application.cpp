@@ -961,14 +961,13 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		                                                     tagcat("normal", "main"),
 		                                                     tagcat("mv", "main"));
 
-		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
+		SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(graph, context,
 		                                                               tag, "environment-diffuse-main",
 		                                                               "environment-specular-main",
 		                                                               "depth-transient-main",
 		                                                               "albedo-main",
 		                                                               "normal-main",
-		                                                               "pbr-main",
-		                                                               "mv-main");
+		                                                               "pbr-main", "mv-main");
 	}
 	else if (config.ssao)
 	{

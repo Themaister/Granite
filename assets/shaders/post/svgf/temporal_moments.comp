@@ -303,6 +303,7 @@ void main()
     {
         history = color_luminance.rgb;
         moments_prev = vec3(0.0);
+        w_sum = 0.0;
     }
 
     // TODO: History rejection based on variance clipping doesn't seem to work well at all really ...
@@ -314,12 +315,22 @@ void main()
     // TODO: Scale how much we trust history moments by history rejection?
     // Could scale moment accumulation eights by F(luma(history) - luma(color), spatial_luma_variance).
 
+#if 0
+    float luma_variance;
+    vec3 moments = accumulate_moments(color_luminance.a, moments00, moments01, moments10, moments11, w, luma_variance);
+
+    // Perform the temporal blend. From FFX shadow denoiser.
+    float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
+    float lerp_factor = mix(0.05, 1.0, history_weight);
+    vec3 color = mix(history, color_luminance.rgb, lerp_factor);
+#else
     vec3 moments = vec3(color_luminance.a, color_luminance.a * color_luminance.a, 1.0 + moments_prev.z);
 
     // Perform the temporal blend. From FFX shadow denoiser.
     float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
     float lerp_factor = mix(0.05, 1.0, history_weight);
     vec3 color = mix(history, color_luminance.rgb, lerp_factor);
+
     moments.xy = mix(moments_prev.xy, moments.xy, lerp_factor);
 
     // Avoid degenerate variance estimate.
@@ -327,6 +338,7 @@ void main()
 
     // var = E(x^2) - E(x)^2.
     float luma_variance = max(moments.y - moments.x * moments.x, 0.0);
+#endif
 
     // When we don't have much faith in temporal moments, fall back to spatial variance estimate.
     // Boost variance on first frames.

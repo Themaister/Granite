@@ -256,7 +256,18 @@ public:
 
 	static void add_environment_hemisphere_restir_pass(RenderGraph &graph, RenderContext &context,
 	                                                   const std::string &tag,
-	                                                   const std::string &output,
+	                                                   const std::string &output_diffuse,
+	                                                   const std::string &output_specular,
+	                                                   const std::string &depth,
+	                                                   const std::string &base_color,
+	                                                   const std::string &normal,
+	                                                   const std::string &pbr,
+	                                                   const std::string &mv);
+
+	static void add_environment_hemisphere_sample_pass(RenderGraph &graph, RenderContext &context,
+	                                                   const std::string &tag,
+	                                                   const std::string &output_diffuse,
+	                                                   const std::string &output_specular,
 	                                                   const std::string &depth,
 	                                                   const std::string &base_color,
 	                                                   const std::string &normal,
@@ -272,13 +283,19 @@ private:
 	                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
 	                                        const Vulkan::ImageView &normal);
 
-	static void add_denoiser_passes(RenderGraph &graph, RenderContext &context,
-	                                const std::string &tag,
-	                                const std::string &output,
-	                                const std::string &binary_result_buffer,
-	                                const std::string &depth, const std::string &normal,
-	                                const std::string &mv);
+	static void add_binary_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                       const std::string &tag,
+	                                       const std::string &output,
+	                                       const std::string &binary_result_buffer,
+	                                       const std::string &depth, const std::string &normal,
+	                                       const std::string &mv);
 
+	static void add_svgf_denoiser_passes(RenderGraph &graph, RenderContext &context,
+	                                     const std::string &tag,
+	                                     const std::string &output,
+	                                     const std::string &input,
+	                                     const std::string &depth, const std::string &normal,
+	                                     const std::string &mv);
 
 	struct TileClassificationResources
 	{

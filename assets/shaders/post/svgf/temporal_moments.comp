@@ -1,0 +1,354 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uHistoryMoments;
+layout(set = 0, binding = 1) uniform writeonly image2D uMoments;
+
+layout(set = 0, binding = 2) uniform sampler2D uHistoryColor;
+layout(set = 0, binding = 3) uniform texture2D uInputColor;
+layout(set = 0, binding = 4) uniform writeonly image2D uTemporalColorVariance;
+
+layout(set = 0, binding = 5) uniform sampler2D uDepth;
+layout(set = 0, binding = 6) uniform sampler2D uPrevDepth;
+layout(set = 0, binding = 7) uniform sampler2D uMV;
+
+layout(set = 0, binding = 8) uniform UBO
+{
+    mat4 inv_view_projection;
+    mat4 reprojection;
+    vec2 inv_resolution;
+    ivec2 resolution_minus_1;
+    vec2 resolution;
+    int first_frame;
+} registers;
+
+float luminance(vec3 color)
+{
+    return dot(color, vec3(0.3, 0.6, 0.1));
+}
+
+float16_t luminance_fp16(f16vec3 color)
+{
+    return dot(color, f16vec3(0.3, 0.6, 0.1));
+}
+
+// Accumulate variance from the weighted bilinear footprint. Very spicy indeed. :')
+// Use Chan's Parallel Algorithm to merge multiple sets.
+// https://en.wikipedia.org/wiki/Algorithms_for_calculating_variance.
+vec3 merge_moments(vec3 a, vec3 b)
+{
+    float n_ab = a.z + b.z;
+    float delta = b.x - a.x;
+    float mean_ab = a.x + delta * b.z / n_ab;
+    float squared_ab = a.y + b.y + delta * delta * a.z * b.z / n_ab;
+    return vec3(mean_ab, squared_ab, n_ab);
+}
+
+vec3 merge_moments(vec3 prev, float s)
+{
+    float old_m = prev.x;
+    float old_s = prev.y;
+    float sample_count = prev.z + 1.0;
+    float new_m = old_m + (s - old_m) / sample_count;
+    float new_s = old_s + (s - old_m) * (s - new_m);
+    return vec3(new_m, new_s, sample_count);
+}
+
+vec3 accumulate_moments(vec3 moments, vec3 prev, out float variance)
+{
+    if (prev.z > 0.0)
+        moments = merge_moments(moments, prev);
+    return moments;
+}
+
+vec3 accumulate_moments(float samp, vec3 prev0, vec3 prev1, vec3 prev2, vec3 prev3, vec4 w, out float variance)
+{
+    // This could give us fractional sample count, but it should be approximately fine :')
+    prev0.yz *= w.x;
+    prev1.yz *= w.y;
+    prev2.yz *= w.z;
+    prev3.yz *= w.w;
+
+    prev0.x *= prev0.z;
+    prev1.x *= prev1.z;
+    prev2.x *= prev2.z;
+    prev3.x *= prev3.z;
+
+    vec3 moments = prev0 + prev1 + prev2 + prev3;
+    moments.x /= max(moments.z, 1e-6);
+
+    moments = merge_moments(moments, samp);
+
+    // Limit how far we accumulate.
+    if (moments.z > 256.0)
+    {
+        moments.y *= 256.0 / moments.z;
+        moments.z = 256.0;
+    }
+
+    // Avoid quantizing to +inf just in case.
+    // Might be relevant if we need to accumulate very high dynamic range.
+    moments.y = min(moments.y, 60000.0);
+    variance = moments.z > 1.0 ? (moments.y / (moments.z - 1.0)) : 0.0;
+    return moments;
+}
+
+void sample_nearest_motion_vector(out float center_depth, out vec2 mv)
+{
+    // FFX shadow denoiser uses quad neighborhood which seems a bit naive.
+    // Common for TAA is 5-tap cross or 3x3. Use 5-tap here for simplicity.
+
+    vec2 gather_coord = vec2(gl_GlobalInvocationID.xy) * registers.inv_resolution;
+
+    vec3 depths0 = textureGather(uDepth, gather_coord).xyz;
+    vec2 depths1 = textureGatherOffset(uDepth, gather_coord, ivec2(1)).xz;
+
+    vec3 mvx0 = textureGather(uMV, gather_coord, 0).xyz;
+    vec2 mvx1 = textureGatherOffset(uMV, gather_coord, ivec2(1), 0).xz;
+
+    vec3 mvy0 = textureGather(uMV, gather_coord, 1).xyz;
+    vec2 mvy1 = textureGatherOffset(uMV, gather_coord, ivec2(1), 1).xz;
+
+    center_depth = depths0.y;
+    mv = vec2(mvx0.y, mvy0.y);
+
+    float closest_depth = center_depth;
+
+    if (depths0.x > closest_depth)
+    {
+        closest_depth = depths0.x;
+        mv = vec2(mvx0.x, mvy0.x);
+    }
+
+    if (depths0.z > closest_depth)
+    {
+        closest_depth = depths0.z;
+        mv = vec2(mvx0.z, mvy0.z);
+    }
+
+    if (depths1.x > closest_depth)
+    {
+        closest_depth = depths1.x;
+        mv = vec2(mvx1.x, mvy1.x);
+    }
+
+    if (depths1.y > closest_depth)
+    {
+        closest_depth = depths1.y;
+        mv = vec2(mvx1.y, mvy1.y);
+    }
+}
+
+float depth_weight(float prev_depth, float reproj_z)
+{
+    if (prev_depth == 0.0)
+        return 0.0;
+
+    float error_ratio = abs(prev_depth - reproj_z) / max(prev_depth, reproj_z);
+    return max(1.0 - 10.0 * error_ratio, 0.0);
+}
+
+// There might be concerns if we have very large highlights?
+shared f16vec2 shared_inputs_rg[16][17];
+shared f16vec2 shared_inputs_by[16][17];
+
+shared f16vec2 shared_m1_rg[8][17];
+shared f16vec2 shared_m1_by[8][17];
+shared f16vec2 shared_m2_rg[8][17];
+shared f16vec2 shared_m2_by[8][17];
+
+// 9-tap gaussian.
+const float weights[9] = float[](0.0162, 0.0541, 0.1216, 0.1946, 0.2270, 0.1946, 0.1216, 0.0541, 0.0162);
+
+// Computes 9x9 spatial variance.
+// The SVGF paper calls for a 7x7 bilateral variance filter. FFX shadow denoiser uses 17x17 ...
+// This is probably good enough. This method is separable at least, bilateral is not and would be way more expensive.
+vec4 compute_spatial_variance()
+{
+    [[unroll]]
+    for (int iter = 0; iter < 2; iter++)
+    {
+        vec4 moment1 = vec4(0.0);
+        vec4 moment2 = vec4(0.0);
+
+        [[unroll]]
+        for (int i = 0; i <= 8; i++)
+        {
+            f16vec4 inp = f16vec4(
+                    shared_inputs_rg[gl_LocalInvocationID.y + i][gl_LocalInvocationID.x + iter * 8],
+                    shared_inputs_by[gl_LocalInvocationID.y + i][gl_LocalInvocationID.x + iter * 8]);
+            moment1 += inp * weights[i];
+            moment2 += inp * inp * weights[i];
+        }
+
+        shared_m1_rg[gl_LocalInvocationID.y][gl_LocalInvocationID.x + iter * 8] = f16vec2(moment1.rg);
+        shared_m1_by[gl_LocalInvocationID.y][gl_LocalInvocationID.x + iter * 8] = f16vec2(moment1.ba);
+        shared_m2_rg[gl_LocalInvocationID.y][gl_LocalInvocationID.x + iter * 8] = f16vec2(moment2.rg);
+        shared_m2_by[gl_LocalInvocationID.y][gl_LocalInvocationID.x + iter * 8] = f16vec2(moment2.ba);
+    }
+
+    barrier();
+
+    vec4 moment1 = vec4(0.0);
+    vec4 moment2 = vec4(0.0);
+
+    [[unroll]]
+    for (int i = 0; i <= 8; i++)
+    {
+        f16vec4 inp1 = f16vec4(
+                shared_m1_rg[gl_LocalInvocationID.y][gl_LocalInvocationID.x + i],
+                shared_m1_by[gl_LocalInvocationID.y][gl_LocalInvocationID.x + i]);
+        f16vec4 inp2 = f16vec4(
+                shared_m2_rg[gl_LocalInvocationID.y][gl_LocalInvocationID.x + i],
+                shared_m2_by[gl_LocalInvocationID.y][gl_LocalInvocationID.x + i]);
+
+        moment1 += inp1 * weights[i];
+        moment2 += inp2 * weights[i];
+    }
+
+    return max(moment2 - moment1 * moment1, vec4(0.0));
+}
+
+void load_inputs()
+{
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            ivec2 coord = ivec2((gl_WorkGroupID.xy + uvec2(x, y)) * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy - 4);
+            coord = clamp(coord, ivec2(0), registers.resolution_minus_1);
+
+            // Very large color values could overflow the computation.
+            f16vec3 color = f16vec3(texelFetch(uInputColor, coord, 0).rgb);
+
+            // Could also scale the inputs down a bit since denorms is a thing (at least on relevant HW for RT ...).
+            color = min(color, f16vec3(250.0));
+
+            float16_t luma = luminance_fp16(color);
+            shared_inputs_rg[gl_LocalInvocationID.y + y * 8][gl_LocalInvocationID.x + x * 8] = color.rg;
+            shared_inputs_by[gl_LocalInvocationID.y + y * 8][gl_LocalInvocationID.x + x * 8] = f16vec2(color.b, luma);
+        }
+    }
+
+    barrier();
+}
+
+void main()
+{
+    load_inputs();
+    vec4 spatial_variance = compute_spatial_variance();
+
+    vec4 color_luminance = vec4(
+            shared_inputs_rg[gl_LocalInvocationID.y + 4][gl_LocalInvocationID.x + 4],
+            shared_inputs_by[gl_LocalInvocationID.y + 4][gl_LocalInvocationID.x + 4]);
+
+    float depth;
+    vec2 mv;
+    sample_nearest_motion_vector(depth, mv);
+
+    vec2 ndc = 2.0 * (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution - 1.0;
+    vec4 ndc4 = vec4(ndc, depth, 1.0);
+    vec4 reprojected_clip = registers.reprojection * ndc4;
+    float reprojected_z = reprojected_clip.z / reprojected_clip.w;
+
+    // Ensure that 0 motion is snapped to zero motion.
+    vec2 rounded_mv = roundEven(mv * (registers.resolution * 256.0)) / 256.0;
+
+    vec2 center_uv = vec2(gl_GlobalInvocationID.xy) + 1.0 - rounded_mv;
+    vec2 snapped_uv = floor(center_uv);
+    vec2 bilinear_weights = center_uv - snapped_uv;
+    vec2 gather_uv = snapped_uv * registers.inv_resolution;
+
+    vec4 depths = textureGather(uPrevDepth, gather_uv).wzxy;
+    vec4 history_color_r = textureGather(uHistoryColor, gather_uv, 0).wzxy;
+    vec4 history_color_g = textureGather(uHistoryColor, gather_uv, 1).wzxy;
+    vec4 history_color_b = textureGather(uHistoryColor, gather_uv, 2).wzxy;
+
+    vec4 momentsx = textureGather(uHistoryMoments, gather_uv, 0).wzxy;
+    vec4 momentsy = textureGather(uHistoryMoments, gather_uv, 1).wzxy;
+    vec4 momentsz = textureGather(uHistoryMoments, gather_uv, 2).wzxy;
+
+    vec3 moments00 = vec3(momentsx.x, momentsy.x, momentsz.x);
+    vec3 moments10 = vec3(momentsx.y, momentsy.y, momentsz.y);
+    vec3 moments01 = vec3(momentsx.z, momentsy.z, momentsz.z);
+    vec3 moments11 = vec3(momentsx.w, momentsy.w, momentsz.w);
+
+    float w00 = (1.0 - bilinear_weights.x) * (1.0 - bilinear_weights.y);
+    float w10 = bilinear_weights.x * (1.0 - bilinear_weights.y);
+    float w01 = (1.0 - bilinear_weights.x) * bilinear_weights.y;
+    float w11 = bilinear_weights.x * bilinear_weights.y;
+    vec4 w = vec4(w00, w10, w01, w11);
+
+    w.x *= depth_weight(depths.x, reprojected_z);
+    w.y *= depth_weight(depths.y, reprojected_z);
+    w.z *= depth_weight(depths.z, reprojected_z);
+    w.w *= depth_weight(depths.w, reprojected_z);
+
+    float w_sum = w.x + w.y + w.z + w.w;
+    float w_scale = 1.0 / max(w_sum, 0.125);
+    w *= w_scale;
+    vec3 moments_prev = moments00 * w.x + moments01 * w.y + moments10 * w.z + moments11 * w.w;
+
+    float history_r = dot(history_color_r, w);
+    float history_g = dot(history_color_g, w);
+    float history_b = dot(history_color_b, w);
+    vec3 history = vec3(history_r, history_g, history_b);
+
+    // We found no suitable sample to latch on to.
+    if (w_sum == 0.0 || registers.first_frame != 0)
+    {
+        history = color_luminance.rgb;
+        moments_prev = vec3(0.0);
+        w_sum = 0.0;
+    }
+
+    // TODO: History rejection based on variance clipping doesn't seem to work well at all really ...
+#if 0
+    vec3 sigma = sqrt(spatial_variance.rgb);
+    history = clamp(history, color_luminance.rgb - 2.0 * sigma, color_luminance.rgb + 2.0 * sigma);
+#endif
+
+    // TODO: Scale how much we trust history moments by history rejection?
+    // Could scale moment accumulation eights by F(luma(history) - luma(color), spatial_luma_variance).
+
+#if 0
+    float luma_variance;
+    vec3 moments = accumulate_moments(color_luminance.a, moments00, moments01, moments10, moments11, w, luma_variance);
+
+    // Perform the temporal blend. From FFX shadow denoiser.
+    float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
+    float lerp_factor = mix(0.05, 1.0, history_weight);
+    vec3 color = mix(history, color_luminance.rgb, lerp_factor);
+#else
+    vec3 moments = vec3(color_luminance.a, color_luminance.a * color_luminance.a, 1.0 + moments_prev.z);
+
+    // Perform the temporal blend. From FFX shadow denoiser.
+    float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
+    float lerp_factor = mix(0.05, 1.0, history_weight);
+    vec3 color = mix(history, color_luminance.rgb, lerp_factor);
+
+    moments.xy = mix(moments_prev.xy, moments.xy, lerp_factor);
+
+    // Avoid degenerate variance estimate.
+    moments.y = max(moments.x * moments.x, moments.y);
+
+    // var = E(x^2) - E(x)^2.
+    float luma_variance = max(moments.y - moments.x * moments.x, 0.0);
+#endif
+
+    // When we don't have much faith in temporal moments, fall back to spatial variance estimate.
+    // Boost variance on first frames.
+    if (moments.z < 16.0)
+    {
+        float variance_boost = max(16.0 - moments.z, 1.0);
+        luma_variance = max(luma_variance, spatial_variance.w);
+        luma_variance *= variance_boost;
+    }
+
+    imageStore(uMoments, ivec2(gl_GlobalInvocationID.xy), vec4(moments, 0.0));
+    imageStore(uTemporalColorVariance, ivec2(gl_GlobalInvocationID.xy), vec4(color, luma_variance));
+}

@@ -1,0 +1,225 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(set = 0, binding = 0) uniform mediump texture2D uColorVariance;
+layout(set = 0, binding = 1) uniform texture2D uDepth;
+layout(set = 0, binding = 2) uniform texture2D uNormal;
+layout(set = 0, binding = 3) writeonly uniform image2D uOutputColorVariance;
+
+layout(local_size_x_id = 0, local_size_y_id = 1) in;
+layout(constant_id = 2) const int STEP = 1;
+
+const uvec2 SHARED_SHIFT = gl_WorkGroupSize.xy >> 1u;
+
+// STEP = 1 and STEP = 2 can be supported with 8x8 kernel.
+// STEP = 4 can be supported with 16x16 kernel.
+// STEP = 8 and STEP = 16 will use a 8x8 kernel without shared reuse.
+// STEP = 16 will use a 8x8 kernel without shared reuse.
+// It's possible we could rely on some kind of interesting interleaving pattern to improve spatial locality in the later passes.
+
+const uint SHARED_WIDTH = gl_WorkGroupSize.x * 2u;
+const uint SHARED_HEIGHT = gl_WorkGroupSize.y * 2u;
+
+shared float shared_depth[SHARED_HEIGHT][SHARED_WIDTH + 1];
+shared f16vec2 shared_normal_xy[SHARED_HEIGHT][SHARED_WIDTH + 1];
+shared f16vec2 shared_normal_zw[SHARED_HEIGHT][SHARED_WIDTH + 1];
+shared f16vec2 shared_color_rg[SHARED_HEIGHT][SHARED_WIDTH + 1];
+shared f16vec2 shared_color_by[SHARED_HEIGHT][SHARED_WIDTH + 1];
+
+layout(push_constant) uniform Registers
+{
+    ivec2 resolution_minus_1;
+} registers;
+
+void load_inputs()
+{
+    for (int y = 0; y < 2; y++)
+    {
+        for (int x = 0; x < 2; x++)
+        {
+            ivec2 coord = ivec2((gl_WorkGroupID.xy + uvec2(x, y)) * gl_WorkGroupSize.xy + gl_LocalInvocationID.xy - SHARED_SHIFT);
+            coord = clamp(coord, ivec2(0), registers.resolution_minus_1);
+
+            // Very large color values could overflow the computation.
+            f16vec4 color = f16vec4(texelFetch(uColorVariance, coord, 0));
+
+            shared_color_rg[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = color.rg;
+            shared_color_by[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = color.ba;
+
+            if (STEP <= 4)
+            {
+                f16vec4 normal = f16vec4(texelFetch(uNormal, coord, 0)) * 2.0hf - 1.0hf;
+                shared_normal_xy[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.xy;
+                shared_normal_zw[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.zw;
+                shared_depth[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = texelFetch(uDepth, coord, 0).x;
+            }
+        }
+    }
+
+    barrier();
+}
+
+ivec2 get_offset_coord(ivec2 offset)
+{
+    return clamp(ivec2(gl_GlobalInvocationID.xy) + offset, ivec2(0), registers.resolution_minus_1);
+}
+
+vec4 load_color_at_offset(ivec2 offset)
+{
+    if (STEP <= 4)
+    {
+        return vec4(
+                shared_color_rg[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
+                shared_color_by[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x]);
+    }
+    else
+    {
+        return texelFetch(uColorVariance, get_offset_coord(offset), 0);
+    }
+}
+
+vec4 load_color_at_center()
+{
+    return vec4(
+            shared_color_rg[gl_LocalInvocationID.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + SHARED_SHIFT.x],
+            shared_color_by[gl_LocalInvocationID.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + SHARED_SHIFT.x]);
+}
+
+float load_variance_at_offset(ivec2 offset)
+{
+    return shared_color_by[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x].y;
+}
+
+float load_depth_at_offset(ivec2 offset)
+{
+    if (STEP <= 4)
+    {
+        return shared_depth[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x];
+    }
+    else
+    {
+        return texelFetch(uDepth, get_offset_coord(offset), 0).x;
+    }
+}
+
+vec3 load_normal_at_offset(ivec2 offset)
+{
+    if (STEP <= 4)
+    {
+        return vec3(
+                shared_normal_xy[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
+                shared_normal_zw[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x].x);
+    }
+    else
+    {
+        return texelFetch(uNormal, get_offset_coord(offset), 0).xyz * 2.0 - 1.0;
+    }
+}
+
+float compute_local_variance()
+{
+    // SVGF calls for sampling the input variance with a basic 3x3 gaussian blur first.
+    // This variance will guide the edge-stopping function.
+    const float kernel[3] = float[](1.0 / 4.0, 1.0 / 8.0, 1.0 / 16.0);
+    float variance = 0.0;
+
+    [[unroll]]
+    for (int y = -1; y <= 1; y++)
+    {
+        [[unroll]]
+        for (int x = -1; x <= 1; x++)
+        {
+            float w = kernel[abs(x) + abs(y)];
+            variance += w * load_variance_at_offset(ivec2(x, y));
+        }
+    }
+
+    return variance;
+}
+
+float luminance(vec3 color)
+{
+    return dot(color, vec3(0.3, 0.6, 0.1));
+}
+
+float edge_stopping_depth(float self_depth, float candidate_depth)
+{
+    // SVGF paper uses estimate of clip space depth plane and correlating against that.
+    // FFX denoiser uses linear depth somehow in a weird way.
+    // Just do something half meaningful here based on clip depth ratios. Can be revisited.
+    if (candidate_depth == 0.0)
+        return 0.0;
+    return exp(-4.0 * abs(self_depth - candidate_depth) / max(self_depth, candidate_depth));
+}
+
+float edge_stopping_normal(vec3 self_normal, vec3 candidate_normal)
+{
+    // From paper.
+    const float SIGMA_NORMAL = 32.0;
+    return pow(clamp(dot(self_normal, candidate_normal), 0.0, 1.0), SIGMA_NORMAL);
+}
+
+float edge_stopping_luminance(float self_luminance, float candidate_luminance, float sigma)
+{
+    return exp(-abs(self_luminance - candidate_luminance) / (4.0 * sigma));
+}
+
+void main()
+{
+    load_inputs();
+    float local_variance = compute_local_variance();
+    float std_deviation = sqrt(max(local_variance, 0.0) + 1e-9);
+
+    float sum_w = 1.0;
+    vec4 sum = load_color_at_center();
+    vec3 normal = load_normal_at_offset(ivec2(0));
+    float depth = load_depth_at_offset(ivec2(0));
+
+    float reference_luminance = luminance(sum.rgb);
+
+    // The core bilateral function.
+    // The FFX shadow denoiser seems like it's bugged since it only filters [-1, 1]
+    // but the constant kernel suggests it should be doing [-2, 2] ...
+    // The SVGF paper uses depth plane, but we'll just use simple depth similarity without accounting for plane function.
+    // FFX shadow denoiser does the same.
+
+    // The 5-tap "wavelet" used by SVGF, scaled so that middle tap is 1 for convenience.
+    const float kernel[3] = float[](1.0, 2.0 / 3.0, 1.0 / 6.0);
+
+    [[unroll]]
+    for (int y = -2; y <= 2; y++)
+    {
+        [[unroll]]
+        for (int x = -2; x <= 2; x++)
+        {
+            // Unroll should eliminate this branch.
+            if (x == 0 && y == 0)
+                continue;
+
+            ivec2 shared_offset = ivec2(x, y) * STEP;
+
+            float other_depth = load_depth_at_offset(shared_offset);
+            vec3 other_normal = load_normal_at_offset(shared_offset);
+            vec4 other_color = load_color_at_offset(shared_offset);
+            float other_luminance = luminance(other_color.rgb);
+
+            // Bilateral part.
+            float w = kernel[abs(x)] * kernel[abs(y)];
+            w *= edge_stopping_depth(depth, other_depth);
+            w *= edge_stopping_normal(normal, other_normal);
+            w *= edge_stopping_luminance(reference_luminance, other_luminance, std_deviation);
+
+            // From SVGF paper (4.2).
+            // We compute variance post-filtering, so we can stop blurring at some point.
+            sum.rgb += other_color.rgb * w;
+            sum.a += other_color.a * w * w;
+            sum_w += w;
+        }
+    }
+
+    sum.rgb /= sum_w;
+    sum.a /= sum_w * sum_w;
+    imageStore(uOutputColorVariance, ivec2(gl_GlobalInvocationID.xy), sum);
+}

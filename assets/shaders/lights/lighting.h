@@ -1,15 +1,31 @@
 #ifndef LIGHTING_H_
 #define LIGHTING_H_
 
+#ifdef LIGHTING_H_MINIMAL
+#include "pbr.h"
+#else
 #include "lighting_resources.h"
+#endif
 
-mediump vec3 compute_lighting(
+mediump vec3 compute_lighting_prefiltered(
+		mediump vec3 material_base_color,
+		mediump float material_metallic,
+		mediump vec3 diffref,
+		mediump vec3 specref)
+{
+	// Specular light is very rarely modulated by base color.
+	// It only applies to metallic surfaces.
+	mediump vec3 reflected_light = specref;
+	mediump vec3 diffuse_light = diffref * material_base_color * (1.0 - material_metallic);
+	mediump vec3 lighting = reflected_light + diffuse_light;
+	return lighting;
+}
+
+void compute_lighting_separable(out mediump vec3 diffref, out mediump vec3 specref,
 		mediump vec3 material_base_color,
 		mediump vec3 material_normal,
 		mediump float material_metallic,
 		mediump float material_roughness,
-		mediump float material_ambient_factor,
-		mediump float material_transparency,
 		vec3 light_world_pos,
 		vec3 light_camera_pos,
 		mediump vec3 light_camera_front,
@@ -39,17 +55,36 @@ mediump vec3 compute_lighting(
 #ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
 	const mediump float NoL_lighting_term = 1.0;
 #else
-	mediump float NoL_lighting_term = NoL;
+	mediump float NoL_lighting_term = NoL / PI;
 #endif
 
 	mediump vec3 F0 = compute_F0(material_base_color, material_metallic);
 	mediump vec3 specular_fresnel = fresnel(F0, HoV);
-	mediump vec3 specref = light_color * NoL_lighting_term * shadow_term * cook_torrance_specular(N, H, NoL, NoV, specular_fresnel, roughness);
-	mediump vec3 diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel) * (1.0 / PI);
 
-	mediump vec3 reflected_light = specref;
-	mediump vec3 diffuse_light = diffref * material_base_color * (1.0 - material_metallic);
-	mediump vec3 lighting = reflected_light + diffuse_light;
+	specref = light_color * NoL_lighting_term * shadow_term * cook_torrance_specular(N, H, NoL, NoV, specular_fresnel, roughness);
+	diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel);
+}
+
+#ifndef LIGHTING_H_MINIMAL
+mediump vec3 compute_lighting(
+		mediump vec3 material_base_color,
+		mediump vec3 material_normal,
+		mediump float material_metallic,
+		mediump float material_roughness,
+		mediump float material_ambient_factor,
+		mediump float material_transparency,
+		vec3 light_world_pos,
+		vec3 light_camera_pos,
+		mediump vec3 light_camera_front,
+		mediump vec3 light_direction,
+		mediump vec3 light_color)
+{
+	mediump vec3 diffref, specref;
+	compute_lighting_separable(diffref, specref,
+			material_base_color, material_normal, material_metallic, material_roughness,
+			light_world_pos, light_camera_pos,
+			light_camera_front, light_direction, light_color);
+	mediump vec3 lighting = compute_lighting_prefiltered(material_base_color, material_metallic, diffref, specref);
 
 #if !defined(LIGHTING_NO_AMBIENT)
 #if defined(VOLUMETRIC_DIFFUSE)
@@ -86,5 +121,6 @@ mediump vec3 compute_lighting(
 
 	return lighting;
 }
+#endif
 
 #endif

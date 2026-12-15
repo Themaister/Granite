@@ -190,7 +190,8 @@ struct LightingParameters
 
 	Vulkan::ImageView *shadows = nullptr;
 	Vulkan::ImageView *ambient_occlusion = nullptr;
-	Vulkan::ImageView *environment_integral_reservoir = nullptr;
+	Vulkan::ImageView *environment_diffuse = nullptr;
+	Vulkan::ImageView *environment_specular = nullptr;
 	const LightClusterer *cluster = nullptr;
 	const VolumetricFog *volumetric_fog = nullptr;
 	const VolumetricDiffuseLightManager *volumetric_diffuse = nullptr;

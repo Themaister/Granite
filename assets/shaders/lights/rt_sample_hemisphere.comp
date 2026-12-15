@@ -1,0 +1,143 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "../inc/meshlet_payload_constants.h"
+#include "../inc/meshlet_render_types.h"
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
+layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
+layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4, scalar) readonly buffer Indices16
+{
+    u16vec3 data[];
+} indices16;
+
+struct TexturedAttr
+{
+    uint normal;
+    uint tangent;
+    vec2 uv;
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
+{
+    TexturedAttr data[];
+} attrs;
+
+#define LIGHTING_H_MINIMAL
+#define COSINE_HEMISPHERE_PRE_WEIGHTED
+#include "lighting.h"
+rayQueryEXT GLOBAL_RAY_QUERY;
+#include "rt_ray_query.h"
+
+layout(set = 0, binding = 6) uniform texture2D uBaseColor;
+layout(set = 0, binding = 7) uniform texture2D uNormal;
+layout(set = 0, binding = 8) uniform texture2D uPBR;
+layout(set = 0, binding = 9) uniform texture2D uDepth;
+
+layout(set = 0, binding = 10) writeonly uniform image2D uDiffuse;
+layout(set = 0, binding = 11) writeonly uniform image2D uSpecular;
+
+layout(std430, push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_pos;
+    vec3 camera_front;
+    vec3 environment_color; // TODO: Replace with cubemap.
+    vec2 inv_resolution;
+    uint seed;
+} registers;
+
+seed_t seed;
+
+void main()
+{
+    uvec2 global_coord = gl_GlobalInvocationID.xy;
+    seed = seed_t(global_coord, registers.seed);
+
+    vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
+    vec3 normal = normalize(texelFetch(uNormal, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
+    vec2 mr = texelFetch(uPBR, ivec2(global_coord), 0).xy;
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    // Don't do anything for far plane.
+    if (depth == 0.0)
+    {
+        imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
+        imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
+        return;
+    }
+
+    const int N = 2;
+
+    mediump vec3 diffref_sum = vec3(0.0);
+    mediump vec3 specref_sum = vec3(0.0);
+
+    for (int i = 0; i < N; i++)
+    {
+#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+        // Importance sample. The importance sampling is biased for diffuse I suppose ...
+        vec3 dir = ray_query_sample_hemisphere(normal, seed);
+#else
+        vec3 dir = ray_query_sample_hemisphere_uniform(normal, seed);
+#endif
+
+        bool visible = ray_query_sample_shadow(pos + 0.002 * normal, dir, 0.0, 1e6);
+
+        mediump vec3 diffref = vec3(0.0);
+        mediump vec3 specref = vec3(0.0);
+
+        if (visible)
+        {
+            compute_lighting_separable(diffref, specref,
+                    base_color, normal, mr.x, mr.y, pos, registers.camera_pos, registers.camera_front,
+                    dir, registers.environment_color);
+
+            diffref_sum += diffref;
+            specref_sum += specref;
+        }
+    }
+
+#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+    // p(x) = cos / pi. We cancel out the cos term when sampling.
+    diffref_sum /= float(N);
+    specref_sum /= float(N);
+#else
+    // p(x) = 1 / (2 * pi).
+    diffref_sum *= 2.0 * PI / float(N);
+    specref_sum *= 2.0 * PI / float(N);
+#endif
+
+    imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref_sum, 0.0));
+    imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref_sum, 0.0));
+}
+

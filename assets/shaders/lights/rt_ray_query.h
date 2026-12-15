@@ -114,13 +114,13 @@ vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
     float cos_rotation = cos(angle);
     float sin_rotation = sin(angle);
 
-    float radius_squared = r.y;
-    float radius = sqrt(radius_squared);
+    float n_align = sqrt(r.y);
+    float radius = sqrt(1.0 - r.y);
 
     // Importance sampled towards normal.
     // The final incoming ambient light should scale by the PDF, so the terms should cancel.
     mat3 tbn = mat3(right, up, normal);
-    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, n_align);
 }
 
 vec3 ray_query_generate_hemisphere_uniform(vec3 normal, vec2 r)
@@ -133,13 +133,13 @@ vec3 ray_query_generate_hemisphere_uniform(vec3 normal, vec2 r)
     float cos_rotation = cos(angle);
     float sin_rotation = sin(angle);
 
-    float radius_squared = r.y * r.y;
-    float radius = r.y;
+    float n_align = r.y;
+    float radius = sqrt(1.0 - r.y * r.y);
 
     // Importance sampled towards normal.
     // The final incoming ambient light should scale by the PDF, so the terms should cancel.
     mat3 tbn = mat3(right, up, normal);
-    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, sqrt(1.0 - radius_squared));
+    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, n_align);
 }
 
 vec3 ray_query_sample_hemisphere_and_length(vec3 normal, out float dist_01, vec3 pos, uint frame_seed)

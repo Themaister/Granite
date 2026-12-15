@@ -961,14 +961,23 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		                                                     tagcat("normal", "main"),
 		                                                     tagcat("mv", "main"));
 
-		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
-		                                                               tag, "environment-reservoir-main",
+#if 1
+		SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(graph, context,
+		                                                               tag, "environment-diffuse-main",
+		                                                               "environment-specular-main",
 		                                                               "depth-transient-main",
 		                                                               "albedo-main",
 		                                                               "normal-main",
-		                                                               "pbr-main",
-		                                                               "mv-main");
-
+		                                                               "pbr-main", "mv-main");
+#else
+		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
+		                                                               tag, "environment-diffuse-main",
+		                                                               "environment-specular-main",
+		                                                               "depth-transient-main",
+		                                                               "albedo-main",
+		                                                               "normal-main",
+		                                                               "pbr-main", "mv-main");
+#endif
 	}
 	else if (config.ssao)
 	{
@@ -1008,9 +1017,13 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 	if (config.directional_light_shadows)
 		shadows = &lighting_pass.add_texture_input("shadow-main");
 
-	environment_reservoir = nullptr;
+	environment_diffuse = nullptr;
+	environment_specular = nullptr;
 	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
-		environment_reservoir = &lighting_pass.add_texture_input("environment-reservoir-main");
+	{
+		environment_diffuse = &lighting_pass.add_texture_input("environment-diffuse-main");
+		environment_specular = &lighting_pass.add_texture_input("environment-specular-main");
+	}
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, gbuffer,
 	                                                      RenderPassCreator::GEOMETRY_BIT |
@@ -1609,7 +1622,8 @@ void SceneViewerApplication::render_frame(double frame_time, double elapsed_time
 	graph.setup_attachments(device, &device.get_swapchain_view());
 	lighting.shadows = graph.maybe_get_physical_texture_resource(shadows);
 	lighting.ambient_occlusion = graph.maybe_get_physical_texture_resource(ssao_output);
-	lighting.environment_integral_reservoir = graph.maybe_get_physical_texture_resource(environment_reservoir);
+	lighting.environment_diffuse = graph.maybe_get_physical_texture_resource(environment_diffuse);
+	lighting.environment_specular = graph.maybe_get_physical_texture_resource(environment_specular);
 
 	context.set_scene_hiz_view(graph.maybe_get_physical_texture_resource(hiz_main), 1);
 

@@ -44,24 +44,47 @@ void load_inputs()
 
             // Very large color values could overflow the computation.
             f16vec4 color = f16vec4(texelFetch(uColorVariance, coord, 0));
-            f16vec4 normal = f16vec4(texelFetch(uNormal, coord, 0)) * 2.0hf - 1.0hf;
 
             shared_color_rg[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = color.rg;
             shared_color_by[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = color.ba;
-            shared_normal_xy[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.xy;
-            shared_normal_zw[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.zw;
-            shared_depth[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = texelFetch(uDepth, coord, 0).x;
+
+            if (STEP <= 4)
+            {
+                f16vec4 normal = f16vec4(texelFetch(uNormal, coord, 0)) * 2.0hf - 1.0hf;
+                shared_normal_xy[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.xy;
+                shared_normal_zw[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = normal.zw;
+                shared_depth[gl_LocalInvocationID.y + y * gl_WorkGroupSize.y][gl_LocalInvocationID.x + x * gl_WorkGroupSize.x] = texelFetch(uDepth, coord, 0).x;
+            }
         }
     }
 
     barrier();
 }
 
+ivec2 get_offset_coord(ivec2 offset)
+{
+    return clamp(ivec2(gl_GlobalInvocationID.xy) + offset, ivec2(0), registers.resolution_minus_1);
+}
+
 vec4 load_color_at_offset(ivec2 offset)
 {
+    if (STEP <= 4)
+    {
+        return vec4(
+                shared_color_rg[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
+                shared_color_by[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x]);
+    }
+    else
+    {
+        return texelFetch(uColorVariance, get_offset_coord(offset), 0);
+    }
+}
+
+vec4 load_color_at_center()
+{
     return vec4(
-            shared_color_rg[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
-            shared_color_by[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x]);
+            shared_color_rg[gl_LocalInvocationID.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + SHARED_SHIFT.x],
+            shared_color_by[gl_LocalInvocationID.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + SHARED_SHIFT.x]);
 }
 
 float load_variance_at_offset(ivec2 offset)
@@ -71,14 +94,28 @@ float load_variance_at_offset(ivec2 offset)
 
 float load_depth_at_offset(ivec2 offset)
 {
-    return shared_depth[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x];
+    if (STEP <= 4)
+    {
+        return shared_depth[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x];
+    }
+    else
+    {
+        return texelFetch(uDepth, get_offset_coord(offset), 0).x;
+    }
 }
 
 vec3 load_normal_at_offset(ivec2 offset)
 {
-    return vec3(
-            shared_normal_xy[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
-            shared_normal_zw[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x].x);
+    if (STEP <= 4)
+    {
+        return vec3(
+                shared_normal_xy[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x],
+                shared_normal_zw[gl_LocalInvocationID.y + offset.y + SHARED_SHIFT.y][gl_LocalInvocationID.x + offset.x + SHARED_SHIFT.x].x);
+    }
+    else
+    {
+        return texelFetch(uNormal, get_offset_coord(offset), 0).xyz * 2.0 - 1.0;
+    }
 }
 
 float compute_local_variance()
@@ -126,7 +163,7 @@ float edge_stopping_normal(vec3 self_normal, vec3 candidate_normal)
 
 float edge_stopping_luminance(float self_luminance, float candidate_luminance, float sigma)
 {
-    return exp(-abs(self_luminance - candidate_luminance) / sigma);
+    return exp(-abs(self_luminance - candidate_luminance) / (4.0 * sigma));
 }
 
 void main()
@@ -136,7 +173,7 @@ void main()
     float std_deviation = sqrt(max(local_variance, 0.0) + 1e-9);
 
     float sum_w = 1.0;
-    vec4 sum = load_color_at_offset(ivec2(0));
+    vec4 sum = load_color_at_center();
     vec3 normal = load_normal_at_offset(ivec2(0));
     float depth = load_depth_at_offset(ivec2(0));
 
@@ -172,7 +209,7 @@ void main()
             float w = kernel[abs(x)] * kernel[abs(y)];
             w *= edge_stopping_depth(depth, other_depth);
             w *= edge_stopping_normal(normal, other_normal);
-            w *= edge_stopping_luminance(reference_luminance, other_luminance, 4.0 * std_deviation);
+            w *= edge_stopping_luminance(reference_luminance, other_luminance, std_deviation);
 
             // From SVGF paper (4.2).
             // We compute variance post-filtering, so we can stop blurring at some point.

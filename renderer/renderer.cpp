@@ -1413,9 +1413,8 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 			cmd.set_specialization_constant(2, 1);
 			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
 
-			cmd.image_barrier(output0_view.get_image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-			                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-			                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+			            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
 			// Pass 1 - Step 2
 			cmd.set_storage_texture(0, 3, output1_view);
@@ -1423,9 +1422,8 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 			cmd.set_specialization_constant(2, 2);
 			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
 
-			cmd.image_barrier(output1_view.get_image(), VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL,
-							  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
-							  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+						VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
 			// Pass 2 - Step 4
 			cmd.set_storage_texture(0, 3, output2_view);
@@ -1434,6 +1432,28 @@ void SoftRTLightingRenderer::add_svgf_denoiser_passes(
 			cmd.set_specialization_constant(1, 16);
 			cmd.set_specialization_constant(2, 4);
 			cmd.dispatch((input_view.get_view_width() + 15) / 16, (input_view.get_view_height() + 15) / 16, 1);
+
+			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+						VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+			// Pass 3 - Step 8
+			cmd.set_storage_texture(0, 3, output1_view);
+			cmd.set_texture(0, 0, output2_view);
+			cmd.set_specialization_constant(0, 8);
+			cmd.set_specialization_constant(1, 8);
+			cmd.set_specialization_constant(2, 8);
+			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
+
+			cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+						VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+			// Pass 4 - Step 16. Completes 65x65 filter.
+			cmd.set_storage_texture(0, 3, output2_view);
+			cmd.set_texture(0, 0, output1_view);
+			cmd.set_specialization_constant(0, 8);
+			cmd.set_specialization_constant(1, 8);
+			cmd.set_specialization_constant(2, 16);
+			cmd.dispatch((input_view.get_view_width() + 7) / 8, (input_view.get_view_height() + 7) / 8, 1);
 		});
 	}
 }

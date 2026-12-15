@@ -288,20 +288,22 @@ void main()
     w.z *= depth_weight(depths.z, reprojected_z);
     w.w *= depth_weight(depths.w, reprojected_z);
 
-#if 0
-    vec3 moments_prev = moments00 * w.x + moments01 * w.y + moments10 * w.z + moments11 * w.w;
-#endif
-
     float w_sum = w.x + w.y + w.z + w.w;
-    float w_scale = 1.0 / max(w_sum, 1e-10);
+    float w_scale = 1.0 / max(w_sum, 0.125);
+    w *= w_scale;
+    vec3 moments_prev = moments00 * w.x + moments01 * w.y + moments10 * w.z + moments11 * w.w;
 
-    float history_r = dot(history_color_r, w) * w_scale;
-    float history_g = dot(history_color_g, w) * w_scale;
-    float history_b = dot(history_color_b, w) * w_scale;
+    float history_r = dot(history_color_r, w);
+    float history_g = dot(history_color_g, w);
+    float history_b = dot(history_color_b, w);
     vec3 history = vec3(history_r, history_g, history_b);
 
-    if (w_sum == 0.0)
+    // We found no suitable sample to latch on to.
+    if (w_sum == 0.0 || registers.first_frame != 0)
+    {
         history = color_luminance.rgb;
+        moments_prev = vec3(0.0);
+    }
 
     // TODO: History rejection based on variance clipping doesn't seem to work well at all really ...
 #if 0
@@ -312,25 +314,19 @@ void main()
     // TODO: Scale how much we trust history moments by history rejection?
     // Could scale moment accumulation eights by F(luma(history) - luma(color), spatial_luma_variance).
 
-    vec3 moments = vec3(color_luminance.a, 0.0, 1.0);
-    float luma_variance = 0.0;
-    if (registers.first_frame == 0)
-    {
-#if 1
-        moments = accumulate_moments(color_luminance.a, moments00, moments01, moments10, moments11, w, luma_variance);
-#else
-        moments = accumulate_moments(moments, moments_prev, luma_variance);
-#endif
-    }
+    vec3 moments = vec3(color_luminance.a, color_luminance.a * color_luminance.a, 1.0 + moments_prev.z);
 
     // Perform the temporal blend. From FFX shadow denoiser.
     float history_weight = sqrt(max(8.0 - moments.z, 0.0) / 8.0);
+    float lerp_factor = mix(0.05, 1.0, history_weight);
+    vec3 color = mix(history, color_luminance.rgb, lerp_factor);
+    moments.xy = mix(moments_prev.xy, moments.xy, lerp_factor);
 
-    vec3 color = mix(history, color_luminance.rgb, mix(0.05, 1.0, history_weight));
+    // Avoid degenerate variance estimate.
+    moments.y = max(moments.x * moments.x, moments.y);
 
-#if 1
-    color = color_luminance.rgb;
-#endif
+    // var = E(x^2) - E(x)^2.
+    float luma_variance = max(moments.y - moments.x * moments.x, 0.0);
 
     // When we don't have much faith in temporal moments, fall back to spatial variance estimate.
     // Boost variance on first frames.
@@ -340,11 +336,6 @@ void main()
         luma_variance = max(luma_variance, spatial_variance.w);
         luma_variance *= variance_boost;
     }
-
-#if 0
-    color.rg = 10.0 * mv;
-    color.b = 0.0;
-#endif
 
     imageStore(uMoments, ivec2(gl_GlobalInvocationID.xy), vec4(moments, 0.0));
     imageStore(uTemporalColorVariance, ivec2(gl_GlobalInvocationID.xy), vec4(color, luma_variance));

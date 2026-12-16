@@ -38,8 +38,6 @@ void main()
             texelFetch(uDiffuse, ivec2(gl_FragCoord.xy), 0).rgb,
             texelFetch(uSpecular, ivec2(gl_FragCoord.xy), 0).rgb);
 
-    FragColor = vec3(0);
-
 #if defined(INDIRECT_CONTRIBUTION) && INDIRECT_CONTRIBUTION
     vec3 indirect_diffuse =
         texelFetch(uDiffuseIndirect, ivec2(gl_FragCoord.xy), 0).rgb;

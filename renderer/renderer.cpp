@@ -1556,6 +1556,8 @@ void SoftRTLightingRenderer::add_binary_denoiser_passes(RenderGraph &graph, Rend
 	}
 }
 
+#define SVGF_DENOISE 1
+
 void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		RenderGraph &graph, Scene &scene, RenderContext &context,
 		const std::string &tag,
@@ -1583,7 +1585,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		auto &normal_input = trace_pass.add_texture_input(normal);
 		auto &pbr_input = trace_pass.add_texture_input(pbr);
 
-#if 0
+#if !SVGF_DENOISE
 		auto &diffuse_output = trace_pass.add_storage_texture_output(output_diffuse, color_info);
 		auto &specular_output = trace_pass.add_storage_texture_output(output_specular, color_info);
 #else
@@ -1659,6 +1661,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		});
 	}
 
+#if SVGF_DENOISE
 	// Add SVGF.
 	{
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "diffuse"), output_diffuse,
@@ -1667,6 +1670,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "specular"), output_specular,
 								 tagcat("hemisphere-specular", tag), depth, normal, mv);
 	}
+#endif
 }
 
 void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
@@ -1695,7 +1699,7 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 		auto &normal_input = trace_pass.add_texture_input(normal);
 		auto &pbr_input = trace_pass.add_texture_input(pbr);
 
-#if 0
+#if !SVGF_DENOISE
 		auto &diffuse_output = trace_pass.add_storage_texture_output(output_diffuse, color_info);
 		auto &specular_output = trace_pass.add_storage_texture_output(output_specular, color_info);
 #else
@@ -1776,6 +1780,7 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 	}
 
 	// Add SVGF.
+#if SVGF_DENOISE
 	{
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "indirect-diffuse"), output_diffuse,
 								 tagcat("indirect-diffuse", tag), depth, normal, mv);
@@ -1783,6 +1788,7 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "indirect-specular"), output_specular,
 								 tagcat("indirect-specular", tag), depth, normal, mv);
 	}
+#endif
 }
 
 void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(

@@ -128,7 +128,7 @@ void main()
     const float INV_P_BOUNCE = 1.0 / P_BOUNCE;
 
     // Brute force.
-    const int SAMPLES_PER_PIXEL = 1;
+    const int SAMPLES_PER_PIXEL = 4;
     for (int samp = 0; samp < SAMPLES_PER_PIXEL; samp++)
     {
         const int MaxBounces = 4;

@@ -1,0 +1,273 @@
+#version 460
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int16 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int8 : require
+#extension GL_EXT_scalar_block_layout : require
+#extension GL_EXT_ray_query : require
+#extension GL_EXT_ray_tracing_position_fetch : require
+#extension GL_EXT_ray_flags_primitive_culling : require
+#extension GL_EXT_samplerless_texture_functions : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "../inc/meshlet_payload_constants.h"
+#include "../inc/meshlet_render_types.h"
+
+layout(set = 0, binding = 0) uniform accelerationStructureEXT GLOBAL_RTAS;
+layout(set = 0, binding = 1) uniform sampler GLOBAL_SAMPLERS[2];
+layout(set = 1, binding = 0) uniform texture2D GLOBAL_IMAGES[];
+
+struct RuntimeHeaderDecoded
+{
+    uint primitive_offset;
+    uint vertex_offset;
+    uint primitive_count;
+    uint vertex_count;
+};
+
+layout(set = 0, binding = 3, std430) readonly buffer MeshletIndirect
+{
+    RuntimeHeaderDecoded data[];
+} indirect;
+
+layout(set = 0, binding = 4, scalar) readonly buffer Indices16
+{
+    u16vec3 data[];
+} indices16;
+
+struct TexturedAttr
+{
+    uint normal;
+    uint tangent;
+    vec2 uv;
+};
+
+layout(set = 0, binding = 5, std430) readonly buffer TexturedAttrs
+{
+    TexturedAttr data[];
+} attrs;
+
+#define LIGHTING_H_MINIMAL
+#define LIGHTING_NO_AMBIENT
+#include "lighting.h"
+rayQueryEXT GLOBAL_RAY_QUERY;
+#define RAY_QUERY_MESHLET
+#include "rt_ray_query.h"
+
+layout(set = 0, binding = 6) uniform texture2D uBaseColor;
+layout(set = 0, binding = 7) uniform texture2D uNormal;
+layout(set = 0, binding = 8) uniform texture2D uPBR;
+layout(set = 0, binding = 9) uniform texture2D uDepth;
+
+layout(set = 0, binding = 10) writeonly uniform image2D uDiffuse;
+layout(set = 0, binding = 11) writeonly uniform image2D uSpecular;
+
+layout(set = 0, binding = 12) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_pos;
+    vec3 camera_front;
+    vec3 environment_color; // TODO: Replace with cubemap.
+    vec3 sun_color;
+    vec3 sun_direction;
+    vec2 inv_resolution;
+    uint seed;
+} registers;
+
+seed_t seed;
+
+#define COSINE_WEIGHTED
+
+float monte_carlo_inv_p(vec3 a, vec3 b)
+{
+#ifdef COSINE_WEIGHTED
+    // Avoid extreme clipping. Lighting equation clamps NoL to 0.001 as well.
+    return PI / clamp(dot(a, b), 0.001, 1.0);
+#else
+    return 2.0 * PI;
+#endif
+}
+
+void main()
+{
+    uvec2 global_coord = gl_GlobalInvocationID.xy;
+    seed = seed_t(global_coord, registers.seed);
+
+    vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
+    vec3 normal = normalize(texelFetch(uNormal, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
+    vec2 mr = texelFetch(uPBR, ivec2(global_coord), 0).xy;
+    float depth = texelFetch(uDepth, ivec2(global_coord), 0).x;
+
+    vec2 uv = vec2(global_coord) + 0.5;
+    vec2 normalized_uv = uv * registers.inv_resolution;
+    vec4 clip = vec4(2.0 * normalized_uv - 1.0, depth, 1.0);
+    clip = registers.inv_view_projection * clip;
+    // Reconstruct positions.
+    vec3 pos = clip.xyz / clip.w;
+
+    // Don't do anything for far plane.
+    if (depth == 0.0)
+    {
+        imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
+        imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(0.0));
+        return;
+    }
+
+    // Naive path tracing. Using it as a "ground truth".
+
+    vec3 diffref_sum = vec3(0.0);
+    vec3 specref_sum = vec3(0.0);
+
+    // Brute force.
+    const int SAMPLES_PER_PIXEL = 1;
+    for (int samp = 0; samp < SAMPLES_PER_PIXEL; samp++)
+    {
+        const int MaxBounces = 4;
+
+        mediump vec3 diffref = vec3(0.0);
+        mediump vec3 specref = vec3(0.0);
+
+        // It should be possible to importance sample this based on material properties like roughness, etc.
+        // But for this "ground truth", keep it simple.
+#ifdef COSINE_WEIGHTED
+        vec3 primary_sampled_incident = ray_query_sample_hemisphere(normal, seed);
+#else
+        vec3 primary_sampled_incident = ray_query_sample_hemisphere_uniform(normal, seed);
+#endif
+
+        // Do not sample direct light in first bounce. That's handled by DI system and we've already accumulated that.
+        // Sample radiance from primary_sampled_incident.
+
+        vec3 query_dir = primary_sampled_incident;
+
+        // Could maybe store this in LDS?
+        f16vec3 bounced_light[MaxBounces];
+        f16vec3 bounced_base_color[MaxBounces];
+        f16vec3 bounced_prev_dir[MaxBounces];
+        f16vec3 bounced_next_dir[MaxBounces];
+        f16vec3 bounced_normal[MaxBounces];
+        [[unroll]]
+        for (int i = 0; i < MaxBounces; i++)
+        {
+            bounced_light[i] = f16vec3(0.0);
+            bounced_base_color[i] = f16vec3(0.0);
+            bounced_prev_dir[i] = f16vec3(0.0, 1.0, 0.0);
+            bounced_next_dir[i] = f16vec3(0.0, 1.0, 0.0);
+            bounced_normal[i] = f16vec3(0.0, 1.0, 0.0);
+        }
+
+        // 0 index represents the first surface we hit that's not the gbuffer.
+
+        // If we don't hit any other geometry in the first bounce, this is a case that is covered by direct lighting.
+        if (ray_query_sample_closest(pos + 0.001 * normal, query_dir, 0.0, 1e6))
+        {
+            RayIntersection intersection = ray_query_get_intersection();
+
+            // Sample sun contribution. Do not jitter this. Any bounces will be super diffuse anyway.
+            bool sun_visible = false;
+            if (dot(registers.sun_direction, intersection.world_normal) > 0.0)
+            {
+                sun_visible = ray_query_sample_shadow(
+                        intersection.world_position + 0.001 * intersection.world_normal,
+                        registers.sun_direction, 0.0, 1e6);
+            }
+
+            if (sun_visible)
+            {
+                // For now, don't sample complex material properties like metallic-roughness.
+                // Assume bounced light is diffuse.
+                bounced_light[0] = f16vec3(compute_lighting(
+                        intersection.base_color, intersection.world_normal, 1.0, 1.0, 1.0, 1.0,
+                        vec3(0.0), -query_dir, vec3(0.0),
+                        registers.sun_direction, registers.sun_color));
+            }
+
+            bounced_base_color[0] = f16vec3(intersection.base_color);
+            bounced_prev_dir[0] = f16vec3(-query_dir);
+            bounced_normal[0] = f16vec3(intersection.world_normal);
+
+            // We cannot compute the contribution from bounces just yet.
+            // Need to resolve the path, then "pop" the stack.
+
+            // Probably a bit silly to unroll a path tracing loop :').
+            for (int i = 1; i < MaxBounces; i++)
+            {
+#ifdef COSINE_WEIGHTED
+                query_dir = ray_query_sample_hemisphere(intersection.world_normal, seed);
+#else
+                query_dir = ray_query_sample_hemisphere_uniform(intersection.world_normal, seed);
+#endif
+
+                bounced_next_dir[i - 1] = f16vec3(query_dir);
+                bounced_prev_dir[i] = f16vec3(-query_dir);
+
+                if (ray_query_sample_closest(intersection.world_position + 0.001 * intersection.world_normal,
+                        query_dir, 0.0, 1e6))
+                {
+                    // We hit more geometry.
+                    intersection = ray_query_get_intersection();
+                    bounced_base_color[i] = f16vec3(intersection.base_color);
+                    bounced_normal[i] = f16vec3(intersection.world_normal);
+
+                    bool sun_visible = false;
+                    if (dot(intersection.world_normal, registers.sun_direction) > 0.0)
+                    {
+                        sun_visible = ray_query_sample_shadow(
+                                intersection.world_position + 0.001 * intersection.world_normal,
+                                registers.sun_direction, 0.0, 1e6);
+                    }
+
+                    if (sun_visible)
+                    {
+                        // For now, don't sample complex material properties like metallic-roughness.
+                        // Assume bounced light is diffuse.
+                        // This is not a random direction, so don't weight it by PDF.
+                        bounced_light[i] = f16vec3(compute_lighting(
+                                intersection.base_color, intersection.world_normal, 1.0, 1.0, 1.0, 1.0,
+                                vec3(0.0), -query_dir, vec3(0.0),
+                                registers.sun_direction, registers.sun_color));
+                    }
+
+                    // We may fail to exit the scene, which means we lose subsequent indirect contributions.
+                    // Maybe it's possible to get a random estimate for the contribution we would have gotten?
+                }
+                else
+                {
+                    // We exited the scene, sample environment, it contributes to the previous bounce.
+                    bounced_light[i - 1] += f16vec3(compute_lighting(
+                            intersection.base_color, intersection.world_normal, 1.0, 1.0, 1.0, 1.0,
+                            vec3(0.0), bounced_prev_dir[i - 1], vec3(0.0),
+                            query_dir, registers.environment_color) *
+                            monte_carlo_inv_p(intersection.world_normal, query_dir));
+                    break;
+                }
+            }
+        }
+
+        // Propagate light through all the bounces.
+        // Is there a way to make this stackless perhaps by keeping a running multiply of the BRDF?
+        [[unroll]]
+        for (int i = MaxBounces - 2; i >= 0; i--)
+        {
+            bounced_light[i] +=
+                f16vec3(compute_lighting(
+                        bounced_base_color[i], bounced_normal[i], 1.0, 1.0, 1.0, 1.0, /* ignore mr and ambient stuff */
+                        vec3(0.0), bounced_prev_dir[i], vec3(0.0),
+                        bounced_next_dir[i], bounced_light[i + 1] * monte_carlo_inv_p(bounced_next_dir[i], bounced_normal[i])));
+        }
+
+        // We'll need to denoise this, so emit demodulated colors.
+        compute_lighting_separable(diffref, specref,
+                base_color, normal, mr.x, mr.y, pos, registers.camera_pos, vec3(0.0),
+                primary_sampled_incident, bounced_light[0] * monte_carlo_inv_p(primary_sampled_incident, normal));
+
+        diffref_sum += diffref;
+        specref_sum += specref;
+    }
+
+    imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref_sum / float(SAMPLES_PER_PIXEL), 0.0));
+    imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref_sum / float(SAMPLES_PER_PIXEL), 0.0));
+}
+

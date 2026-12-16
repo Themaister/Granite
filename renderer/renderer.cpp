@@ -1557,7 +1557,7 @@ void SoftRTLightingRenderer::add_binary_denoiser_passes(RenderGraph &graph, Rend
 }
 
 void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
-		RenderGraph &graph, RenderContext &context,
+		RenderGraph &graph, Scene &scene, RenderContext &context,
 		const std::string &tag,
 		const std::string &output_diffuse,
 		const std::string &output_specular,
@@ -1575,6 +1575,9 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 	// Raw 1spp trace.
 	{
 		auto &trace_pass = graph.add_pass(tagcat("hemisphere-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		scene.add_render_pass_dependencies(graph, trace_pass, RenderPassCreator::GEOMETRY_BIT |
+		                                                      RenderPassCreator::MATERIAL_BIT);
+
 		auto &depth_input = trace_pass.add_texture_input(depth);
 		auto &base_color_input = trace_pass.add_texture_input(base_color);
 		auto &normal_input = trace_pass.add_texture_input(normal);
@@ -1646,7 +1649,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(1);
+			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
 			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
@@ -1657,7 +1660,6 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 	}
 
 	// Add SVGF.
-#if 1
 	{
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "diffuse"), output_diffuse,
 								 tagcat("hemisphere-diffuse", tag), depth, normal, mv);
@@ -1665,11 +1667,126 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		add_svgf_denoiser_passes(graph, context, tagcat(tag, "specular"), output_specular,
 								 tagcat("hemisphere-specular", tag), depth, normal, mv);
 	}
+}
+
+void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
+		RenderGraph &graph, Scene &scene, RenderContext &context,
+		const std::string &tag,
+		const std::string &output_diffuse,
+		const std::string &output_specular,
+		const std::string &depth,
+		const std::string &base_color,
+		const std::string &normal,
+		const std::string &pbr,
+		const std::string &mv)
+{
+	AttachmentInfo color_info = {};
+	color_info.format = VK_FORMAT_B10G11R11_UFLOAT_PACK32;
+	color_info.size_class = SizeClass::InputRelative;
+	color_info.size_relative_name = depth;
+
+	// Raw path trace.
+	{
+		auto &trace_pass = graph.add_pass(tagcat("indirect-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		scene.add_render_pass_dependencies(graph, trace_pass, RenderPassCreator::GEOMETRY_BIT | RenderPassCreator::MATERIAL_BIT);
+
+		auto &depth_input = trace_pass.add_texture_input(depth);
+		auto &base_color_input = trace_pass.add_texture_input(base_color);
+		auto &normal_input = trace_pass.add_texture_input(normal);
+		auto &pbr_input = trace_pass.add_texture_input(pbr);
+
+#if 0
+		auto &diffuse_output = trace_pass.add_storage_texture_output(output_diffuse, color_info);
+		auto &specular_output = trace_pass.add_storage_texture_output(output_specular, color_info);
+#else
+		auto &diffuse_output = trace_pass.add_storage_texture_output(tagcat("indirect-diffuse", tag), color_info);
+		auto &specular_output = trace_pass.add_storage_texture_output(tagcat("indirect-specular", tag), color_info);
 #endif
+
+		diffuse_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+		specular_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
+
+		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		{
+			const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
+			auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
+			auto *index = cmd.get_device().get_resource_manager().get_index_buffer();
+			auto *attribute = cmd.get_device().get_resource_manager().get_attribute_buffer();
+
+			auto &diffuse_view = graph.get_physical_texture_resource(diffuse_output);
+			auto &specular_view = graph.get_physical_texture_resource(specular_output);
+			auto &depth_view = graph.get_physical_texture_resource(depth_input);
+			auto &base_color_view = graph.get_physical_texture_resource(base_color_input);
+			auto &normal_view = graph.get_physical_texture_resource(normal_input);
+			auto &pbr_view = graph.get_physical_texture_resource(pbr_input);
+
+			if (!tlas || !indirect || !index || !attribute)
+			{
+				cmd.barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, VK_PIPELINE_STAGE_2_CLEAR_BIT,
+				            VK_ACCESS_TRANSFER_WRITE_BIT);
+				cmd.clear_image(diffuse_view.get_image(), {});
+				cmd.clear_image(specular_view.get_image(), {});
+				cmd.barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+				            VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, 0);
+				return;
+			}
+
+			cmd.set_program("builtin://shaders/lights/rt_sample_path.comp");
+
+			GRANITE_MATERIAL_MANAGER()->set_bindless(cmd, 1);
+			cmd.set_rtas(0, 0, *tlas);
+			cmd.set_sampler(0, 1, StockSampler::LinearWrap);
+			cmd.set_sampler(0, 2, StockSampler::LinearClamp);
+
+			struct EnvironmentPush
+			{
+				alignas(16) mat4 inv_view_projection;
+				alignas(16) vec3 camera_pos;
+				alignas(16) vec3 camera_front;
+				alignas(16) vec3 environment_color; // TODO: Replace with cubemap.
+				alignas(16) vec3 sun_color;
+				alignas(16) vec3 sun_direction;
+				alignas(8) vec2 inv_resolution;
+				uint seed;
+			};
+
+			cmd.set_storage_buffer(0, 3, *indirect);
+			cmd.set_storage_buffer(0, 4, *index);
+			cmd.set_storage_buffer(0, 5, *attribute);
+			cmd.set_texture(0, 6, base_color_view);
+			cmd.set_texture(0, 7, normal_view);
+			cmd.set_texture(0, 8, pbr_view);
+			cmd.set_texture(0, 9, depth_view);
+			cmd.set_storage_texture(0, 10, diffuse_view);
+			cmd.set_storage_texture(0, 11, specular_view);
+			auto &environment_push = *cmd.allocate_typed_constant_data<EnvironmentPush>(0, 12, 1);
+
+			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+			environment_push.camera_pos = context.get_render_parameters().camera_position;
+			environment_push.camera_front = context.get_render_parameters().camera_front;
+			environment_push.environment_color = vec3(8, 9, 10);
+			environment_push.sun_color = context.get_lighting_parameters()->directional.color;
+			environment_push.sun_direction = context.get_lighting_parameters()->directional.direction;
+			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
+			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
+			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+
+			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
+		});
+	}
+
+	// Add SVGF.
+	{
+		add_svgf_denoiser_passes(graph, context, tagcat(tag, "indirect-diffuse"), output_diffuse,
+								 tagcat("indirect-diffuse", tag), depth, normal, mv);
+
+		add_svgf_denoiser_passes(graph, context, tagcat(tag, "indirect-specular"), output_specular,
+								 tagcat("indirect-specular", tag), depth, normal, mv);
+	}
 }
 
 void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
-		RenderGraph &graph, RenderContext &context,
+		RenderGraph &graph, Scene &scene, RenderContext &context,
 		const std::string &tag,
 		const std::string &output_diffuse,
 		const std::string &output_specular,
@@ -1693,6 +1810,8 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 	// Trace and temporal accumulation.
 	{
 		auto &trace_pass = graph.add_pass(tagcat("restir-trace", tag), RENDER_GRAPH_QUEUE_COMPUTE_BIT);
+		scene.add_render_pass_dependencies(graph, trace_pass, RenderPassCreator::GEOMETRY_BIT);
+
 		auto &depth_input = trace_pass.add_texture_input(depth);
 		auto &base_color_input = trace_pass.add_texture_input(base_color);
 		auto &normal_input = trace_pass.add_texture_input(normal);
@@ -1775,7 +1894,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			                                context.get_render_parameters().inv_view_projection;
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
 			environment_push.resolution.x = float(depth_view.get_view_width());
@@ -1832,7 +1951,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
 			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
@@ -1991,7 +2110,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	}
 
 	bool cluster_volumetric_diffuse = light.cluster && light.cluster->clusterer_has_volumetric_diffuse();
-	if (!cluster_volumetric_diffuse)
+	if (!cluster_volumetric_diffuse && !light.environment_indirect_diffuse && !light.environment_indirect_specular)
 	{
 		defines.emplace_back("VOLUMETRIC_DIFFUSE_FALLBACK", 1);
 		if (light.ambient_occlusion)
@@ -2148,8 +2267,17 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 	{
 		cmd.set_texture(3, 4, *light.environment_diffuse);
 		cmd.set_texture(3, 5, *light.environment_specular);
+		bool has_indirect = light.environment_indirect_diffuse && light.environment_indirect_specular;
+
+		if (has_indirect)
+		{
+			cmd.set_texture(3, 6, *light.environment_indirect_diffuse);
+			cmd.set_texture(3, 7, *light.environment_indirect_specular);
+		}
+
 		cmd.set_program("builtin://shaders/lights/directional.vert",
-		                "builtin://shaders/lights/environment.frag");
+		                "builtin://shaders/lights/environment.frag",
+		                {{ "INDIRECT_CONTRIBUTION", int(has_indirect) }});
 		CommandBufferUtil::draw_fullscreen_quad(cmd);
 	}
 	else
@@ -2170,7 +2298,7 @@ void DeferredLightRenderer::render_light(Vulkan::CommandBuffer &cmd, const Rende
 			environment_push.inv_view_proj_col2 = context.get_render_parameters().inv_view_projection[2];
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
-			environment_push.environment_color = vec3(3, 4, 5);
+			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.frame_seed = seed.fetch_add(1, std::memory_order_relaxed);
 			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 

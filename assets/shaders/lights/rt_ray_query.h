@@ -62,6 +62,14 @@ bool ray_query_sample_shadow(vec3 pos, vec3 dir, float tmin, float tmax)
     return rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) == gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
+bool ray_query_sample_closest(vec3 pos, vec3 dir, float tmin, float tmax)
+{
+    rayQueryInitializeEXT(GLOBAL_RAY_QUERY, GLOBAL_RTAS, gl_RayFlagsSkipAABBEXT,
+            0x8 | 0x1 | 0x2, pos, tmin, dir, tmax);
+    ray_query_iterate_until_completion();
+    return rayQueryGetIntersectionTypeEXT(GLOBAL_RAY_QUERY, true) != gl_RayQueryCommittedIntersectionNoneEXT;
+}
+
 float ray_query_sample_shadow_distance(vec3 pos, vec3 dir, float tmin, float tmax)
 {
     rayQueryInitializeEXT(GLOBAL_RAY_QUERY, GLOBAL_RTAS, gl_RayFlagsSkipAABBEXT,
@@ -83,6 +91,50 @@ vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_i
         return vec3(1.0);
     return textureLod(nonuniformEXT(sampler2D(GLOBAL_IMAGES[tex_index], GLOBAL_SAMPLERS[samp_index])), uv, 0.0).rgb;
 }
+
+#ifdef RAY_QUERY_MESHLET
+struct RayIntersection
+{
+    vec3 world_position;
+    vec3 world_normal;
+    vec3 base_color;
+};
+
+RayIntersection ray_query_get_intersection()
+{
+    RayIntersection result;
+
+    uint meshlet_index =
+        rayQueryGetIntersectionInstanceCustomIndexEXT(GLOBAL_RAY_QUERY, true) * MESHLET_PAYLOAD_NUM_CHUNKS +
+        rayQueryGetIntersectionGeometryIndexEXT(GLOBAL_RAY_QUERY, true);
+    uint prim_id = rayQueryGetIntersectionPrimitiveIndexEXT(GLOBAL_RAY_QUERY, true);
+
+    // We culled out any AABB (and Granite won't use it).
+    vec2 bary = rayQueryGetIntersectionBarycentricsEXT(GLOBAL_RAY_QUERY, true);
+    uint material_index = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(GLOBAL_RAY_QUERY, true);
+
+    result.world_position = rayQueryGetWorldRayOriginEXT(GLOBAL_RAY_QUERY) + rayQueryGetWorldRayDirectionEXT(GLOBAL_RAY_QUERY) * rayQueryGetIntersectionTEXT(GLOBAL_RAY_QUERY, true);
+    result.base_color = ray_query_sample_material(meshlet_index, prim_id, material_index, bary);
+
+    // If this is a skinned mesh, we don't have to worry about saving the transformed vertices anywhere.
+    // We also don't really care about normal maps or smooth normals since these are only used for reflections,
+    // and we're not going to see that level of detail anyway.
+    vec3 object_positions[3];
+    rayQueryGetIntersectionTriangleVertexPositionsEXT(GLOBAL_RAY_QUERY, true, object_positions);
+
+    vec3 object_dir = rayQueryGetIntersectionObjectRayDirectionEXT(GLOBAL_RAY_QUERY, true);
+    vec3 normal = cross(object_positions[1] - object_positions[0], object_positions[2] - object_positions[0]);
+    if (dot(normal, object_dir) > 0.0)
+        normal = -normal;
+
+    // We don't support non-uniform scale at the moment.
+    // Otherwise we could transform each vertex position individually.
+    mat4x3 object_to_world = rayQueryGetIntersectionObjectToWorldEXT(GLOBAL_RAY_QUERY, true);
+    result.world_normal = normalize(object_to_world * vec4(normal, 0.0));
+
+    return result;
+}
+#endif
 
 #include "../inc/random.h"
 
@@ -106,7 +158,7 @@ vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint fr
 
 vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
-    vec3 up = normal.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 up = abs(normal.y) > 0.9 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = normalize(cross(normal, up));
     up = cross(right, normal);
 

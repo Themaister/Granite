@@ -383,7 +383,7 @@ SceneViewerApplication::SceneViewerApplication(const std::string &path, const st
 	}
 
 	// Pick a directional light.
-	default_directional_light.color = vec3(6.0f, 5.5f, 4.5f);
+	default_directional_light.color = vec3(20.0f, 15.0f, 10.0f);
 	default_directional_light.direction = light_direction();
 	auto &dir_lights = scene_loader.get_scene().get_entity_pool().get_component_group<DirectionalLightComponent>();
 	if (!dir_lights.empty())
@@ -955,28 +955,33 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 
 	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
 	{
-		SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(graph, scene_loader.get_scene(), context,
-		                                                     tagcat("ssao-output", tag),
-		                                                     tagcat("depth-transient", "main"),
-		                                                     tagcat("normal", "main"),
-		                                                     tagcat("mv", "main"));
+		auto &scene = scene_loader.get_scene();
+
+		// Could fuse this into the indirect sampling pass, but we'll want to denoise direct and indirect light
+		// separately anyway and direct light contribution should be as high quality as possible.
+		SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(graph, scene, context,
+		                                                               tag, "environment-diffuse-main",
+		                                                               "environment-specular-main",
+		                                                               "depth-transient-main",
+		                                                               "albedo-main",
+		                                                               "normal-main",
+		                                                               "pbr-main", "mv-main");
 
 #if 1
-		SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(graph, context,
-		                                                               tag, "environment-diffuse-main",
-		                                                               "environment-specular-main",
-		                                                               "depth-transient-main",
-		                                                               "albedo-main",
-		                                                               "normal-main",
-		                                                               "pbr-main", "mv-main");
+		SoftRTLightingRenderer::add_environment_indirect_sample_pass(graph, scene, context,
+		                                                             tag, "environment-indirect-diffuse-main",
+		                                                             "environment-indirect-specular-main",
+		                                                             "depth-transient-main",
+		                                                             "albedo-main",
+		                                                             "normal-main",
+		                                                             "pbr-main", "mv-main");
 #else
-		SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(graph, context,
-		                                                               tag, "environment-diffuse-main",
-		                                                               "environment-specular-main",
-		                                                               "depth-transient-main",
-		                                                               "albedo-main",
-		                                                               "normal-main",
-		                                                               "pbr-main", "mv-main");
+		// No need to do AO if we have path tracing in theory, but keep it for now.
+		SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(graph, scene, context,
+		                                                      tagcat("ssao-output", tag),
+		                                                      tagcat("depth-transient", "main"),
+		                                                      tagcat("normal", "main"),
+		                                                      tagcat("mv", "main"));
 #endif
 	}
 	else if (config.ssao)
@@ -1008,7 +1013,7 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		lighting_pass.set_render_pass_interface(std::move(renderer));
 	}
 
-	if (config.ssao)
+	if (config.ssao && !get_wsi().get_device().get_resource_manager().get_ray_tracing())
 		ssao_output = &lighting_pass.add_texture_input(tagcat("ssao-output", tag));
 	else
 		ssao_output = nullptr;
@@ -1019,10 +1024,15 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 
 	environment_diffuse = nullptr;
 	environment_specular = nullptr;
+	environment_indirect_diffuse = nullptr;
+	environment_indirect_specular = nullptr;
+
 	if (get_wsi().get_device().get_resource_manager().get_ray_tracing())
 	{
 		environment_diffuse = &lighting_pass.add_texture_input("environment-diffuse-main");
 		environment_specular = &lighting_pass.add_texture_input("environment-specular-main");
+		environment_indirect_diffuse = &lighting_pass.add_texture_input("environment-indirect-diffuse-main");
+		environment_indirect_specular = &lighting_pass.add_texture_input("environment-indirect-specular-main");
 	}
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, gbuffer,
@@ -1624,6 +1634,8 @@ void SceneViewerApplication::render_frame(double frame_time, double elapsed_time
 	lighting.ambient_occlusion = graph.maybe_get_physical_texture_resource(ssao_output);
 	lighting.environment_diffuse = graph.maybe_get_physical_texture_resource(environment_diffuse);
 	lighting.environment_specular = graph.maybe_get_physical_texture_resource(environment_specular);
+	lighting.environment_indirect_diffuse = graph.maybe_get_physical_texture_resource(environment_indirect_diffuse);
+	lighting.environment_indirect_specular = graph.maybe_get_physical_texture_resource(environment_indirect_specular);
 
 	context.set_scene_hiz_view(graph.maybe_get_physical_texture_resource(hiz_main), 1);
 

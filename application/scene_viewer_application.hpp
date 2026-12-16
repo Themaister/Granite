@@ -172,6 +172,8 @@ private:
 	RenderTextureResource *shadows = nullptr;
 	RenderTextureResource *environment_diffuse = nullptr;
 	RenderTextureResource *environment_specular = nullptr;
+	RenderTextureResource *environment_indirect_diffuse = nullptr;
+	RenderTextureResource *environment_indirect_specular = nullptr;
 	RenderTextureResource *fallback_shadows = nullptr;
 	RenderTextureResource *hiz_main = nullptr;
 	RenderTextureResource *hiz_depth = nullptr;

@@ -65,7 +65,6 @@ void compute_lighting_separable(out mediump vec3 diffref, out mediump vec3 specr
 	diffref = light_color * NoL_lighting_term * shadow_term * (1.0 - specular_fresnel);
 }
 
-#ifndef LIGHTING_H_MINIMAL
 mediump vec3 compute_lighting(
 		mediump vec3 material_base_color,
 		mediump vec3 material_normal,
@@ -121,6 +120,5 @@ mediump vec3 compute_lighting(
 
 	return lighting;
 }
-#endif
 
 #endif

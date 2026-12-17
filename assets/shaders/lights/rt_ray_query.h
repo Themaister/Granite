@@ -138,15 +138,13 @@ RayIntersection ray_query_get_intersection()
 
 #include "../inc/random.h"
 
-// Slight perturbation, used for soft sun shadows since the sun is not an infinitely small point.
-vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint frame_seed)
+vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec2 r)
 {
-    vec3 up = dir.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 up = abs(dir.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = cone_width * normalize(cross(dir, up));
     up = cross(right, dir);
 
     // Do we need to consider importance sampling here?
-    vec2 r = random2(coord, frame_seed);
     float radius = sqrt(r.x);
     float theta = (r.y - 0.5) * 3.1415628 * 2.0;
     float c = cos(theta) * radius;
@@ -156,9 +154,15 @@ vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint fr
     return m * vec3(1, c, s);
 }
 
+// Slight perturbation, used for soft sun shadows since the sun is not an infinitely small point.
+vec3 ray_query_perturb_direction(vec3 dir, float cone_width, vec3 coord, uint frame_seed)
+{
+    return ray_query_perturb_direction(dir, cone_width, random2(coord, frame_seed));
+}
+
 vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
-    vec3 up = abs(normal.y) > 0.9 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 up = abs(normal.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = normalize(cross(normal, up));
     up = cross(right, normal);
 
@@ -177,7 +181,7 @@ vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 
 vec3 ray_query_generate_hemisphere_uniform(vec3 normal, vec2 r)
 {
-    vec3 up = normal.y > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 up = abs(normal.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
     vec3 right = normalize(cross(normal, up));
     up = cross(right, normal);
 

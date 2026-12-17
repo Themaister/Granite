@@ -25,12 +25,59 @@
 #include "muglm/muglm_impl.hpp"
 #include <random>
 
+#if 0
+#include "stb_image.h"
+#include "memory_mapped_texture.hpp"
+#endif
+
 namespace Granite
 {
+#if 0
+static void generate_blue_noise_gtx(Filesystem *fs)
+{
+	Vulkan::MemoryMappedTexture tex;
+	tex.set_2d(VK_FORMAT_R8G8_UNORM, 64, 64, 64, 1);
+	if (!tex.map_write(*fs, "builtin://textures/blue/blue_rg.gtx"))
+		abort();
+
+	for (int i = 0; i < 64; i++)
+	{
+		char path[1024];
+		snprintf(path, sizeof(path), "/tmp/LDR_RG01_%u.png", i);
+		int w, h, c;
+		auto *data = stbi_load(path, &w, &h, &c, 4);
+		if (!data)
+			abort();
+
+		if (w != 64 || h != 64)
+			abort();
+
+		for (int y = 0; y < 64; y++)
+		{
+			for (int x = 0; x < 64; x++)
+			{
+				*tex.get_layout().data_2d<u8vec2>(x, y, i) = u8vec2(
+					data[c * (y * w + x) + 0],
+					data[c * (y * w + x) + 1]);
+			}
+		}
+
+		stbi_image_free(data);
+	}
+}
+#endif
+
 void CommonRendererData::initialize_static_assets(AssetManager *iface, Filesystem *fs)
 {
 	LOGI("Initializing static assets.\n");
 	brdf_tables = iface->register_asset(*fs, "builtin://textures/ibl_brdf_lut.gtx", AssetClass::ImageZeroable,
 	                                    AssetManager::persistent_prio());
+
+#if 0
+	generate_blue_noise_gtx(fs);
+#endif
+
+	blue_noise_table = iface->register_asset(*fs, "builtin://textures/blue/blue_rg.gtx", AssetClass::ImageZeroable,
+	                                         AssetManager::persistent_prio());
 }
 }

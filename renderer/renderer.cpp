@@ -1148,7 +1148,7 @@ void SoftRTLightingRenderer::tile_classification_directional_shadows_rt(
 
 void SoftRTLightingRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
                                                         const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
-                                                        const Vulkan::ImageView &normal)
+                                                        const Vulkan::ImageView &normal, uint32_t ao_seed)
 {
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1185,7 +1185,7 @@ void SoftRTLightingRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &
 	shadows_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 	shadows_push.inv_resolution.x = 1.0f / float(depth.get_view_width());
 	shadows_push.inv_resolution.y = 1.0f / float(depth.get_view_height());
-	shadows_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+	shadows_push.seed = ao_seed;
 	shadows_push.num_tiles_x = (depth.get_view_width() + 7) / 8;
 	shadows_push.max_distance = 2.0f;
 	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
@@ -1211,7 +1211,7 @@ void SoftRTLightingRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &
 
 void SoftRTLightingRenderer::render_directional_shadows_rt(
 		CommandBuffer &cmd, const RenderContext &context, const Vulkan::Buffer &output,
-		const Vulkan::ImageView &depth)
+		const Vulkan::ImageView &depth, uint32_t shadow_seed)
 {
 	const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 	auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1249,7 +1249,7 @@ void SoftRTLightingRenderer::render_directional_shadows_rt(
 	shadows_push.sun_direction = context.get_lighting_parameters()->directional.direction;
 	shadows_push.inv_resolution.x = 1.0f / float(depth.get_view_width());
 	shadows_push.inv_resolution.y = 1.0f / float(depth.get_view_height());
-	shadows_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+	shadows_push.seed = shadow_seed;
 	shadows_push.num_tiles_x = (depth.get_view_width() + 7) / 8;
 	cmd.push_constants(&shadows_push, 0, sizeof(shadows_push));
 
@@ -1258,6 +1258,9 @@ void SoftRTLightingRenderer::render_directional_shadows_rt(
 	cmd.set_storage_buffer(0, 5, *attribute);
 	cmd.set_texture(0, 6, depth);
 	cmd.set_storage_buffer(0, 7, output);
+
+	auto *blue = cmd.get_device().get_resource_manager().get_image_view_blocking(GRANITE_COMMON_RENDERER_DATA()->blue_noise_table);
+	cmd.set_texture(0, 8, *blue);
 
 	cmd.enable_subgroup_size_control(true);
 
@@ -1608,7 +1611,9 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 		diffuse_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		specular_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t environment_seed = 0;
+
+		trace_pass.set_build_render_pass([&, environment_seed](CommandBuffer &cmd) mutable
 		{
 			const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 			auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1660,13 +1665,16 @@ void SoftRTLightingRenderer::add_environment_hemisphere_sample_pass(
 			cmd.set_storage_texture(0, 10, diffuse_view);
 			cmd.set_storage_texture(0, 11, specular_view);
 
+			auto *blue = cmd.get_device().get_resource_manager().get_image_view_blocking(GRANITE_COMMON_RENDERER_DATA()->blue_noise_table);
+			cmd.set_texture(0, 12, *blue);
+
 			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 			environment_push.camera_pos = context.get_render_parameters().camera_position;
 			environment_push.camera_front = context.get_render_parameters().camera_front;
 			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
-			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+			environment_push.seed = environment_seed++;
 			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
@@ -1722,7 +1730,9 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 		diffuse_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 		specular_output.add_image_usage(VK_IMAGE_USAGE_TRANSFER_DST_BIT);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t indirect_seed = 0;
+
+		trace_pass.set_build_render_pass([&, indirect_seed](CommandBuffer &cmd) mutable
 		{
 			const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 			auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1785,7 +1795,7 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 			environment_push.sun_direction = context.get_lighting_parameters()->directional.direction;
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
-			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+			environment_push.seed = indirect_seed++;
 
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
 		});
@@ -1840,7 +1850,9 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &normal_input_hist = trace_pass.add_history_input(normal);
 		auto &depth_input_hist = trace_pass.add_history_input(depth);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t environment_seed = 0;
+
+		trace_pass.set_build_render_pass([&, environment_seed](CommandBuffer &cmd) mutable
 		{
 			const auto *tlas = context.get_scene_transform_parameters()->get_tlas();
 			auto *indirect = cmd.get_device().get_resource_manager().get_indirect_buffer();
@@ -1917,7 +1929,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
 			environment_push.resolution.x = float(depth_view.get_view_width());
 			environment_push.resolution.y = float(depth_view.get_view_height());
-			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+			environment_push.seed = environment_seed++;
 			environment_push.history_valid = trace_hist != nullptr;
 
 			cmd.dispatch((depth_view.get_view_width() + 7) / 8, (depth_view.get_view_height() + 7) / 8, 1);
@@ -1943,7 +1955,8 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 		auto &spec_output = accumulate_pass.add_storage_texture_output(tagcat("restir-specular", tag), color_info);
 #endif
 
-		accumulate_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t environment_seed = 1000000;
+		accumulate_pass.set_build_render_pass([&, environment_seed](CommandBuffer &cmd) mutable
 		{
 			auto &out_trace = graph.get_physical_texture_resource(trace_output);
 			auto &in_trace = graph.get_physical_texture_resource(trace_input);
@@ -1972,7 +1985,7 @@ void SoftRTLightingRenderer::add_environment_hemisphere_restir_pass(
 			environment_push.environment_color = vec3(8, 9, 10);
 			environment_push.inv_resolution.x = 1.0f / float(depth_view.get_view_width());
 			environment_push.inv_resolution.y = 1.0f / float(depth_view.get_view_height());
-			environment_push.seed = seed.fetch_add(1, std::memory_order_relaxed);
+			environment_push.seed = environment_seed++;
 			cmd.push_constants(&environment_push, 0, sizeof(environment_push));
 
 			cmd.set_texture(0, 0, in_trace);
@@ -2022,12 +2035,13 @@ void SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, S
 		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 		auto &trace = trace_pass.add_storage_output("ao-trace", bufinfo);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t ao_seed = 0;
+		trace_pass.set_build_render_pass([&, ao_seed](CommandBuffer &cmd) mutable
 		{
 			auto &out_buffer = graph.get_physical_buffer_resource(trace);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
 			auto &normal_view = graph.get_physical_texture_resource(normal_input);
-			render_ambient_occlusion_rt(cmd, context, out_buffer, depth_view, normal_view);
+			render_ambient_occlusion_rt(cmd, context, out_buffer, depth_view, normal_view, ao_seed);
 		});
 
 		scene.add_render_pass_dependencies(graph, trace_pass,
@@ -2061,11 +2075,12 @@ void SoftRTLightingRenderer::add_directional_shadows_pass_rt(
 		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
 		auto &output_buf = trace_pass.add_storage_output("shadow-trace", bufinfo);
 
-		trace_pass.set_build_render_pass([&](CommandBuffer &cmd)
+		uint32_t shadow_seed = 0;
+		trace_pass.set_build_render_pass([&, shadow_seed](CommandBuffer &cmd) mutable
 		{
 			auto &out_buffer = graph.get_physical_buffer_resource(output_buf);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
-			render_directional_shadows_rt(cmd, context, out_buffer, depth_view);
+			render_directional_shadows_rt(cmd, context, out_buffer, depth_view, shadow_seed++);
 		});
 
 		scene.add_render_pass_dependencies(graph, trace_pass,

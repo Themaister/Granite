@@ -1014,7 +1014,11 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		lighting_pass.set_render_pass_interface(std::move(renderer));
 	}
 
-	if (config.ssao && !get_wsi().get_device().get_resource_manager().get_ray_tracing())
+	if (config.ssao
+#if PATH_TRACING_ENABLE
+		&& !get_wsi().get_device().get_resource_manager().get_ray_tracing()
+#endif
+		)
 		ssao_output = &lighting_pass.add_texture_input(tagcat("ssao-output", tag));
 	else
 		ssao_output = nullptr;

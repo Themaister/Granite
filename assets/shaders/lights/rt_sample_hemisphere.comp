@@ -60,6 +60,7 @@ layout(set = 0, binding = 9) uniform texture2D uDepth;
 
 layout(set = 0, binding = 10) writeonly uniform image2D uDiffuse;
 layout(set = 0, binding = 11) writeonly uniform image2D uSpecular;
+layout(set = 0, binding = 12) uniform texture2DArray uBlue;
 
 layout(std430, push_constant) uniform Registers
 {
@@ -72,6 +73,14 @@ layout(std430, push_constant) uniform Registers
 } registers;
 
 seed_t seed;
+
+ivec3 generate_blue_noise_coord(uvec2 coord, uint seed)
+{
+    uvec2 offset = coord & 31u;
+    offset.x ^= bitfieldExtract(seed, 6, 1) << 5;
+    offset.y ^= bitfieldExtract(seed, 7, 1) << 5;
+    return ivec3(offset, seed & 63u);
+}
 
 void main()
 {
@@ -105,11 +114,12 @@ void main()
 
     for (int i = 0; i < N; i++)
     {
-#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
+#if 1
+        vec2 r = texelFetch(uBlue, generate_blue_noise_coord(gl_GlobalInvocationID.xy, N * registers.seed + i), 0).rg;
         // Importance sample. The importance sampling is biased for diffuse I suppose ...
-        vec3 dir = ray_query_sample_hemisphere(normal, seed);
+        vec3 dir = ray_query_generate_hemisphere(normal, r);
 #else
-        vec3 dir = ray_query_sample_hemisphere_uniform(normal, seed);
+        vec3 dir = ray_query_sample_hemisphere(normal, seed);
 #endif
 
         bool visible = ray_query_sample_shadow(pos + 0.002 * normal, dir, 0.0, 1e6);
@@ -128,15 +138,9 @@ void main()
         }
     }
 
-#ifdef COSINE_HEMISPHERE_PRE_WEIGHTED
-    // p(x) = cos / pi. We cancel out the cos term when sampling.
+    // p(x) = cos / pi. We cancel out the term when sampling light.
     diffref_sum /= float(N);
     specref_sum /= float(N);
-#else
-    // p(x) = 1 / (2 * pi).
-    diffref_sum *= 2.0 * PI / float(N);
-    specref_sum *= 2.0 * PI / float(N);
-#endif
 
     imageStore(uDiffuse, ivec2(gl_GlobalInvocationID.xy), vec4(diffref_sum, 0.0));
     imageStore(uSpecular, ivec2(gl_GlobalInvocationID.xy), vec4(specref_sum, 0.0));

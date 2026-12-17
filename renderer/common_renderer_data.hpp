@@ -36,6 +36,7 @@ class CommonRendererData final : public CommonRendererDataInterface
 {
 public:
 	AssetID brdf_tables;
+	AssetID blue_noise_table;
 	void initialize_static_assets(AssetManager *iface, Filesystem *file_iface);
 };
 }

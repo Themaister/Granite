@@ -287,11 +287,11 @@ public:
 private:
 
 	static void render_directional_shadows_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
-	                                          const Vulkan::Buffer &output, const Vulkan::ImageView &depth);
+	                                          const Vulkan::Buffer &output, const Vulkan::ImageView &depth, uint32_t seed);
 
 	static void render_ambient_occlusion_rt(Vulkan::CommandBuffer &cmd, const RenderContext &context,
 	                                        const Vulkan::Buffer &output, const Vulkan::ImageView &depth,
-	                                        const Vulkan::ImageView &normal);
+	                                        const Vulkan::ImageView &normal, uint32_t seed);
 
 	static void add_binary_denoiser_passes(RenderGraph &graph, RenderContext &context,
 	                                       const std::string &tag,

@@ -55,6 +55,8 @@ layout(set = 0, binding = 7) writeonly buffer TileMask
     uint data[];
 } tile_mask;
 
+layout(set = 0, binding = 8) uniform texture2DArray uBlue;
+
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
@@ -68,6 +70,14 @@ rayQueryEXT GLOBAL_RAY_QUERY;
 #include "rt_ray_query.h"
 
 shared uvec2 shared_ballot;
+
+ivec3 generate_blue_noise_coord(uvec2 coord, uint seed)
+{
+    uvec2 offset = coord & 31u;
+    offset.x ^= bitfieldExtract(seed, 6, 1) << 5;
+    offset.y ^= bitfieldExtract(seed, 7, 1) << 5;
+    return ivec3(offset, seed & 63u);
+}
 
 void main()
 {
@@ -84,7 +94,13 @@ void main()
     vec3 pos = clip.xyz / clip.w;
 
     // 0.005 is approximately the radius of sun divided by distance to sun afaik.
+#if 1
+    vec2 r = texelFetch(uBlue, generate_blue_noise_coord(global_coord, registers.seed), 0).rg;
+    vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.005, r);
+#else
     vec3 sampled_dir = ray_query_perturb_direction(registers.sun_direction, 0.005, pos, registers.seed);
+#endif
+
     bool visible = ray_query_sample_shadow(pos, sampled_dir, 0.005, 1e6);
     uvec4 ballot = subgroupBallot(visible);
 

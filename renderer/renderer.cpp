@@ -1198,7 +1198,13 @@ void SoftRTLightingRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &
 	cmd.set_storage_buffer(0, 8, output);
 
 	cmd.enable_subgroup_size_control(true);
-	cmd.set_subgroup_size_log2(true, 2, 6);
+
+	// Force Wave32 if we can.
+	if (cmd.get_device().supports_subgroup_size_log2(true, 2, 5))
+		cmd.set_subgroup_size_log2(true, 2, 5);
+	else
+		cmd.set_subgroup_size_log2(true, 2, 6);
+
 	cmd.dispatch((depth.get_view_width() + 7) / 8, (depth.get_view_height() + 7) / 8, 1);
 	cmd.enable_subgroup_size_control(false);
 }
@@ -1254,7 +1260,13 @@ void SoftRTLightingRenderer::render_directional_shadows_rt(
 	cmd.set_storage_buffer(0, 7, output);
 
 	cmd.enable_subgroup_size_control(true);
-	cmd.set_subgroup_size_log2(true, 2, 6);
+
+	// Force Wave32 if we can.
+	if (cmd.get_device().supports_subgroup_size_log2(true, 2, 5))
+		cmd.set_subgroup_size_log2(true, 2, 5);
+	else
+		cmd.set_subgroup_size_log2(true, 2, 6);
+
 	cmd.dispatch((depth.get_view_width() + 7) / 8, (depth.get_view_height() + 7) / 8, 1);
 	cmd.enable_subgroup_size_control(false);
 }

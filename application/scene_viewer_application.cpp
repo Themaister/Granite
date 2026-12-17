@@ -967,7 +967,8 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		                                                               "normal-main",
 		                                                               "pbr-main", "mv-main");
 
-#if 1
+#define PATH_TRACING_ENABLE 0
+#if PATH_TRACING_ENABLE
 		SoftRTLightingRenderer::add_environment_indirect_sample_pass(graph, scene, context,
 		                                                             tag, "environment-indirect-diffuse-main",
 		                                                             "environment-indirect-specular-main",
@@ -1031,8 +1032,10 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 	{
 		environment_diffuse = &lighting_pass.add_texture_input("environment-diffuse-main");
 		environment_specular = &lighting_pass.add_texture_input("environment-specular-main");
+#if PATH_TRACING_ENABLE
 		environment_indirect_diffuse = &lighting_pass.add_texture_input("environment-indirect-diffuse-main");
 		environment_indirect_specular = &lighting_pass.add_texture_input("environment-indirect-specular-main");
+#endif
 	}
 
 	scene_loader.get_scene().add_render_pass_dependencies(graph, gbuffer,

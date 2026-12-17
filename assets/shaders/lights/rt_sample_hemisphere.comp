@@ -72,20 +72,9 @@ layout(std430, push_constant) uniform Registers
     uint seed;
 } registers;
 
-seed_t seed;
-
-ivec3 generate_blue_noise_coord(uvec2 coord, uint seed)
-{
-    uvec2 offset = coord & 31u;
-    offset.x ^= bitfieldExtract(seed, 6, 1) << 5;
-    offset.y ^= bitfieldExtract(seed, 7, 1) << 5;
-    return ivec3(offset, seed & 63u);
-}
-
 void main()
 {
     uvec2 global_coord = gl_GlobalInvocationID.xy;
-    seed = seed_t(global_coord, registers.seed);
 
     vec3 base_color = texelFetch(uBaseColor, ivec2(global_coord), 0).rgb;
     vec3 normal = normalize(texelFetch(uNormal, ivec2(global_coord), 0).xyz * 2.0 - 1.0);
@@ -114,13 +103,9 @@ void main()
 
     for (int i = 0; i < N; i++)
     {
-#if 1
-        vec2 r = texelFetch(uBlue, generate_blue_noise_coord(gl_GlobalInvocationID.xy, N * registers.seed + i), 0).rg;
+        vec2 r = sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, registers.seed, N * i);
         // Importance sample. The importance sampling is biased for diffuse I suppose ...
         vec3 dir = ray_query_generate_hemisphere(normal, r);
-#else
-        vec3 dir = ray_query_sample_hemisphere(normal, seed);
-#endif
 
         bool visible = ray_query_sample_shadow(pos + 0.002 * normal, dir, 0.0, 1e6);
 

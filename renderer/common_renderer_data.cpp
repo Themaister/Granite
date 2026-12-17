@@ -36,31 +36,29 @@ namespace Granite
 static void generate_blue_noise_gtx(Filesystem *fs)
 {
 	Vulkan::MemoryMappedTexture tex;
-	tex.set_2d(VK_FORMAT_R8G8_UNORM, 64, 64, 64, 1);
-	if (!tex.map_write(*fs, "builtin://textures/blue/blue_rg.gtx"))
+	tex.set_2d(VK_FORMAT_R8_UNORM, 128, 128, 64, 1);
+	if (!tex.map_write(*fs, "builtin://textures/blue/blue_stbn.gtx"))
 		abort();
 
-	for (int i = 0; i < 64; i++)
+	constexpr int Layers = 64;
+	constexpr int Height = 128;
+	constexpr int Width = 128;
+
+	for (int layer = 0; layer < Layers; layer++)
 	{
 		char path[1024];
-		snprintf(path, sizeof(path), "/tmp/LDR_RG01_%u.png", i);
+		snprintf(path, sizeof(path), "/tmp/STBN/stbn_scalar_2Dx1Dx1D_128x128x64x1_%u.png", layer);
 		int w, h, c;
 		auto *data = stbi_load(path, &w, &h, &c, 4);
 		if (!data)
 			abort();
 
-		if (w != 64 || h != 64)
+		if (w != Width || h != Height)
 			abort();
 
-		for (int y = 0; y < 64; y++)
-		{
-			for (int x = 0; x < 64; x++)
-			{
-				*tex.get_layout().data_2d<u8vec2>(x, y, i) = u8vec2(
-					data[c * (y * w + x) + 0],
-					data[c * (y * w + x) + 1]);
-			}
-		}
+		for (int y = 0; y < Height; y++)
+			for (int x = 0; x < Width; x++)
+				*tex.get_layout().data_2d<uint8_t>(x, y, layer) = data[c * (y * w + x) + 0];
 
 		stbi_image_free(data);
 	}
@@ -77,7 +75,7 @@ void CommonRendererData::initialize_static_assets(AssetManager *iface, Filesyste
 	generate_blue_noise_gtx(fs);
 #endif
 
-	blue_noise_table = iface->register_asset(*fs, "builtin://textures/blue/blue_rg.gtx", AssetClass::ImageZeroable,
+	blue_noise_table = iface->register_asset(*fs, "builtin://textures/blue/blue_stbn.gtx", AssetClass::ImageZeroable,
 	                                         AssetManager::persistent_prio());
 }
 }

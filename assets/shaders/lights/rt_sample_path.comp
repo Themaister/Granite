@@ -80,24 +80,10 @@ layout(set = 0, binding = 13) uniform texture2DArray uBlue;
 
 seed_t seed;
 
-#define COSINE_WEIGHTED
-
 float monte_carlo_inv_p(vec3 a, vec3 b)
 {
-#ifdef COSINE_WEIGHTED
     // Avoid extreme clipping. Lighting equation clamps NoL to 0.001 as well.
     return PI / clamp(dot(a, b), 0.001, 1.0);
-#else
-    return 2.0 * PI;
-#endif
-}
-
-ivec3 generate_blue_noise_coord(uvec2 coord, uint seed)
-{
-    uvec2 offset = coord & 31u;
-    offset.x ^= bitfieldExtract(seed, 6, 1) << 5;
-    offset.y ^= bitfieldExtract(seed, 7, 1) << 5;
-    return ivec3(offset, seed & 63u);
 }
 
 void main()
@@ -134,23 +120,15 @@ void main()
     const int SAMPLES_PER_PIXEL = 1;
     for (int samp = 0; samp < SAMPLES_PER_PIXEL; samp++)
     {
-        const int MaxBounces = 3;
+        const int MaxBounces = 4;
 
         mediump vec3 diffref = vec3(0.0);
         mediump vec3 specref = vec3(0.0);
 
         // It should be possible to importance sample this based on material properties like roughness, etc.
         // But for this "ground truth", keep it simple.
-#ifdef COSINE_WEIGHTED
-#if 1
-        vec2 r = texelFetch(uBlue, generate_blue_noise_coord(gl_GlobalInvocationID.xy, SAMPLES_PER_PIXEL * registers.seed + samp), 0).rg;
+        vec2 r = sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, registers.seed, MaxBounces * samp);
         vec3 primary_sampled_incident = ray_query_generate_hemisphere(normal, r);
-#else
-        vec3 primary_sampled_incident = ray_query_sample_hemisphere(normal, seed);
-#endif
-#else
-        vec3 primary_sampled_incident = ray_query_sample_hemisphere_uniform(normal, seed);
-#endif
 
         // Do not sample direct light in first bounce. That's handled by DI system and we've already accumulated that.
         // Sample radiance from primary_sampled_incident.
@@ -208,11 +186,8 @@ void main()
             // Probably a bit silly to unroll a path tracing loop :').
             for (int i = 1; i < MaxBounces; i++)
             {
-#ifdef COSINE_WEIGHTED
-                query_dir = ray_query_sample_hemisphere(intersection.world_normal, seed);
-#else
-                query_dir = ray_query_sample_hemisphere_uniform(intersection.world_normal, seed);
-#endif
+                vec2 r = sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, registers.seed, MaxBounces * samp + i);
+                query_dir = ray_query_generate_hemisphere(intersection.world_normal, r);
 
                 bounced_next_dir[i - 1] = f16vec3(query_dir);
                 bounced_prev_dir[i] = f16vec3(-query_dir);

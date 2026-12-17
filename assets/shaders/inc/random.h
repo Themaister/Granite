@@ -6,6 +6,20 @@ const uint NOISE_PRIME = 1103515245u;
 
 #define seed_t uvec3
 
+float sample_blue_noise1(texture2DArray tex, uvec2 coord, uint samp, uint dim)
+{
+	// Pick some primes to sample at shifted offsets. Autocorrelation of blue noise falls off very quickly,
+	// so this should be okay.
+	return texelFetch(tex, ivec3(coord + ivec2(37, 19) * dim, samp) & ivec3(127, 127, 63), 0).x;
+}
+
+vec2 sample_blue_noise2(texture2DArray tex, uvec2 coord, uint samp, uint dim)
+{
+	float r = sample_blue_noise1(tex, coord, samp, dim);
+	float g = sample_blue_noise1(tex, coord, samp, dim + 1);
+	return vec2(r, g);
+}
+
 seed_t random_init_seed(vec3 coord, uint frame_seed)
 {
 	seed_t seed = floatBitsToUint(coord);

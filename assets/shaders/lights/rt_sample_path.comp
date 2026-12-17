@@ -141,6 +141,7 @@ void main()
         f16vec3 bounced_prev_dir[MaxBounces];
         f16vec3 bounced_next_dir[MaxBounces];
         f16vec3 bounced_normal[MaxBounces];
+        f16vec2 bounced_mr[MaxBounces];
         [[unroll]]
         for (int i = 0; i < MaxBounces; i++)
         {
@@ -149,6 +150,7 @@ void main()
             bounced_prev_dir[i] = f16vec3(0.0, 1.0, 0.0);
             bounced_next_dir[i] = f16vec3(0.0, 1.0, 0.0);
             bounced_normal[i] = f16vec3(0.0, 1.0, 0.0);
+            bounced_mr[i] = f16vec2(0, 1);
         }
 
         // 0 index represents the first surface we hit that's not the gbuffer.
@@ -170,13 +172,16 @@ void main()
                     // For now, don't sample complex material properties like metallic-roughness.
                     // Assume bounced light is diffuse.
                     bounced_light[0] = f16vec3(compute_lighting(
-                            intersection.base_color, intersection.world_normal, 0.0, 1.0, 1.0, 1.0,
+                            intersection.mat.base_color, intersection.world_normal,
+                            intersection.mat.mr.x, intersection.mat.mr.y,
+                            1.0, 1.0,
                             vec3(0.0), -query_dir, vec3(0.0),
                             registers.sun_direction, registers.sun_color));
                 }
             }
 
-            bounced_base_color[0] = f16vec3(intersection.base_color);
+            bounced_base_color[0] = f16vec3(intersection.mat.base_color);
+            bounced_mr[0] = f16vec2(intersection.mat.mr);
             bounced_prev_dir[0] = f16vec3(-query_dir);
             bounced_normal[0] = f16vec3(intersection.world_normal);
 
@@ -197,7 +202,8 @@ void main()
                 {
                     // We hit more geometry.
                     intersection = ray_query_get_intersection();
-                    bounced_base_color[i] = f16vec3(intersection.base_color);
+                    bounced_base_color[i] = f16vec3(intersection.mat.base_color);
+                    bounced_mr[i] = f16vec2(intersection.mat.mr);
                     bounced_normal[i] = f16vec3(intersection.world_normal);
 
                     if (dot(intersection.world_normal, registers.sun_direction) > 0.0)
@@ -212,7 +218,9 @@ void main()
                             // Assume bounced light is diffuse.
                             // This is not a random direction, so don't weight it by PDF.
                             bounced_light[i] = f16vec3(compute_lighting(
-                                    intersection.base_color, intersection.world_normal, 0.0, 1.0, 1.0, 1.0,
+                                    intersection.mat.base_color, intersection.world_normal,
+                                    intersection.mat.mr.x, intersection.mat.mr.y,
+                                    1.0, 1.0,
                                     vec3(0.0), -query_dir, vec3(0.0),
                                     registers.sun_direction, registers.sun_color));
                         }
@@ -225,7 +233,9 @@ void main()
                 {
                     // We exited the scene, sample environment, it contributes to the previous bounce.
                     bounced_light[i - 1] += f16vec3(compute_lighting(
-                            intersection.base_color, intersection.world_normal, 0.0, 1.0, 1.0, 1.0,
+                            intersection.mat.base_color, intersection.world_normal,
+                            intersection.mat.mr.x, intersection.mat.mr.y,
+                            1.0, 1.0,
                             vec3(0.0), bounced_prev_dir[i - 1], vec3(0.0),
                             query_dir, registers.environment_color) *
                             monte_carlo_inv_p(intersection.world_normal, query_dir));
@@ -241,7 +251,9 @@ void main()
         {
             bounced_light[i] +=
                 f16vec3(compute_lighting(
-                        bounced_base_color[i], bounced_normal[i], 0.0, 1.0, 1.0, 1.0, /* ignore mr and ambient stuff */
+                        bounced_base_color[i], bounced_normal[i],
+                        bounced_mr[i].x, bounced_mr[i].y,
+                        1.0, 1.0, /* ignore ambient stuff */
                         vec3(0.0), bounced_prev_dir[i], vec3(0.0),
                         bounced_next_dir[i], bounced_light[i + 1] * monte_carlo_inv_p(bounced_next_dir[i], bounced_normal[i])));
         }

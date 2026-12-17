@@ -93,11 +93,41 @@ vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_i
 }
 
 #ifdef RAY_QUERY_MESHLET
+// Extend as needed.
+struct IntersectedMaterial
+{
+    vec3 base_color;
+    vec2 mr;
+};
+
+IntersectedMaterial ray_query_sample_full_material(uint meshlet_index, uint prim_id, uint material_index, vec2 bary)
+{
+    uint tex_index, samp_index;
+    vec2 uv;
+    if (!ray_query_resolve_material_uv(meshlet_index, prim_id, material_index, bary, tex_index, samp_index, uv))
+        return IntersectedMaterial(vec3(1.0), vec2(0.0));
+
+    IntersectedMaterial mat;
+    mat.base_color = textureLod(nonuniformEXT(sampler2D(GLOBAL_IMAGES[tex_index], GLOBAL_SAMPLERS[samp_index])), uv, 0.0).rgb;
+
+    if ((material_index & MESH_ASSET_MATERIAL_METALLIC_ROUGHNESS_BIT) != 0)
+    {
+        tex_index += bitCount(material_index & (MESH_ASSET_MATERIAL_BASE_COLOR_BIT | MESH_ASSET_MATERIAL_NORMAL_BIT));
+        mat.mr = textureLod(nonuniformEXT(sampler2D(GLOBAL_IMAGES[tex_index], GLOBAL_SAMPLERS[samp_index])), uv, 0.0).bg;
+    }
+    else
+    {
+        mat.mr = vec2(0, 1);
+    }
+
+    return mat;
+}
+
 struct RayIntersection
 {
     vec3 world_position;
     vec3 world_normal;
-    vec3 base_color;
+    IntersectedMaterial mat;
 };
 
 RayIntersection ray_query_get_intersection()
@@ -114,7 +144,7 @@ RayIntersection ray_query_get_intersection()
     uint material_index = rayQueryGetIntersectionInstanceShaderBindingTableRecordOffsetEXT(GLOBAL_RAY_QUERY, true);
 
     result.world_position = rayQueryGetWorldRayOriginEXT(GLOBAL_RAY_QUERY) + rayQueryGetWorldRayDirectionEXT(GLOBAL_RAY_QUERY) * rayQueryGetIntersectionTEXT(GLOBAL_RAY_QUERY, true);
-    result.base_color = ray_query_sample_material(meshlet_index, prim_id, material_index, bary);
+    result.mat = ray_query_sample_full_material(meshlet_index, prim_id, material_index, bary);
 
     // If this is a skinned mesh, we don't have to worry about saving the transformed vertices anywhere.
     // We also don't really care about normal maps or smooth normals since these are only used for reflections,

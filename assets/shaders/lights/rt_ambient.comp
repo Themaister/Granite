@@ -58,6 +58,8 @@ layout(set = 0, binding = 8) writeonly buffer TileMask
     uint data[];
 } tile_mask;
 
+layout(set = 0, binding = 9) uniform texture2DArray uBlue;
+
 layout(std430, push_constant) uniform Registers
 {
     mat4 inv_view_projection;
@@ -88,9 +90,10 @@ void main()
     // Reconstruct positions.
     vec3 pos = clip.xyz / clip.w;
 
-    float dist_01;
-    vec3 sampled_dir = ray_query_sample_hemisphere_and_length(normal, dist_01, pos, registers.seed);
-    float tmax = dist_01 * registers.max_distance;
+    vec2 r = sample_blue_noise2(uBlue, global_coord, registers.seed, 0);
+    vec3 sampled_dir = ray_query_generate_hemisphere(normal, r);
+    float dist_01 = sample_blue_noise1(uBlue, global_coord, registers.seed, 2);
+    float tmax = sqrt(dist_01 * 0.9999 + 0.0001) * registers.max_distance;
 
     // Start trace a bit away from surface to avoid self-occlusion.
     pos += 0.005 * normal;

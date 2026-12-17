@@ -1197,6 +1197,9 @@ void SoftRTLightingRenderer::render_ambient_occlusion_rt(Vulkan::CommandBuffer &
 	cmd.set_texture(0, 7, normal);
 	cmd.set_storage_buffer(0, 8, output);
 
+	auto *blue = cmd.get_device().get_resource_manager().get_image_view_blocking(GRANITE_COMMON_RENDERER_DATA()->blue_noise_table);
+	cmd.set_texture(0, 9, *blue);
+
 	cmd.enable_subgroup_size_control(true);
 
 	// Force Wave32 if we can.
@@ -2046,7 +2049,7 @@ void SoftRTLightingRenderer::add_ambient_occlusion_pass_rt(RenderGraph &graph, S
 			auto &out_buffer = graph.get_physical_buffer_resource(trace);
 			auto &depth_view = graph.get_physical_texture_resource(depth_input);
 			auto &normal_view = graph.get_physical_texture_resource(normal_input);
-			render_ambient_occlusion_rt(cmd, context, out_buffer, depth_view, normal_view, ao_seed);
+			render_ambient_occlusion_rt(cmd, context, out_buffer, depth_view, normal_view, ao_seed++);
 		});
 
 		scene.add_render_pass_dependencies(graph, trace_pass,

@@ -1785,6 +1785,11 @@ void SoftRTLightingRenderer::add_environment_indirect_sample_pass(
 			cmd.set_texture(0, 9, depth_view);
 			cmd.set_storage_texture(0, 10, diffuse_view);
 			cmd.set_storage_texture(0, 11, specular_view);
+
+			auto *blue = cmd.get_device().get_resource_manager().get_image_view_blocking(
+				GRANITE_COMMON_RENDERER_DATA()->blue_noise_table);
+			cmd.set_texture(0, 13, *blue);
+
 			auto &environment_push = *cmd.allocate_typed_constant_data<EnvironmentPush>(0, 12, 1);
 
 			environment_push.inv_view_projection = context.get_render_parameters().inv_view_projection;

@@ -76,6 +76,8 @@ layout(set = 0, binding = 12) uniform Registers
     uint seed;
 } registers;
 
+layout(set = 0, binding = 13) uniform texture2DArray uBlue;
+
 seed_t seed;
 
 #define COSINE_WEIGHTED
@@ -88,6 +90,14 @@ float monte_carlo_inv_p(vec3 a, vec3 b)
 #else
     return 2.0 * PI;
 #endif
+}
+
+ivec3 generate_blue_noise_coord(uvec2 coord, uint seed)
+{
+    uvec2 offset = coord & 31u;
+    offset.x ^= bitfieldExtract(seed, 6, 1) << 5;
+    offset.y ^= bitfieldExtract(seed, 7, 1) << 5;
+    return ivec3(offset, seed & 63u);
 }
 
 void main()
@@ -121,10 +131,10 @@ void main()
     vec3 specref_sum = vec3(0.0);
 
     // Brute force.
-    const int SAMPLES_PER_PIXEL = 4;
+    const int SAMPLES_PER_PIXEL = 1;
     for (int samp = 0; samp < SAMPLES_PER_PIXEL; samp++)
     {
-        const int MaxBounces = 4;
+        const int MaxBounces = 3;
 
         mediump vec3 diffref = vec3(0.0);
         mediump vec3 specref = vec3(0.0);
@@ -132,7 +142,12 @@ void main()
         // It should be possible to importance sample this based on material properties like roughness, etc.
         // But for this "ground truth", keep it simple.
 #ifdef COSINE_WEIGHTED
+#if 1
+        vec2 r = texelFetch(uBlue, generate_blue_noise_coord(gl_GlobalInvocationID.xy, SAMPLES_PER_PIXEL * registers.seed + samp), 0).rg;
+        vec3 primary_sampled_incident = ray_query_generate_hemisphere(normal, r);
+#else
         vec3 primary_sampled_incident = ray_query_sample_hemisphere(normal, seed);
+#endif
 #else
         vec3 primary_sampled_incident = ray_query_sample_hemisphere_uniform(normal, seed);
 #endif

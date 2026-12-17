@@ -967,7 +967,7 @@ void SceneViewerApplication::add_main_pass_deferred(Device &device, const std::s
 		                                                               "normal-main",
 		                                                               "pbr-main", "mv-main");
 
-#define PATH_TRACING_ENABLE 0
+#define PATH_TRACING_ENABLE 1
 #if PATH_TRACING_ENABLE
 		SoftRTLightingRenderer::add_environment_indirect_sample_pass(graph, scene, context,
 		                                                             tag, "environment-indirect-diffuse-main",

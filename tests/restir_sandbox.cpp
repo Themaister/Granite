@@ -83,11 +83,17 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 	void init_geometries(Device &device)
 	{
-		RTMaterial mat[2] = {};
+		RTMaterial mat[2 + 8] = {};
 		mat[0].base_color = vec3(1.0f);
 		mat[0].emissive = vec3(0.0f);
 		mat[1].base_color = vec3(1.0f);
-		mat[1].emissive = vec3(5.0f);
+		mat[1].emissive = vec3(20.0f);
+
+		for (int i = 0; i < 8; i++)
+		{
+			mat[2 + i].base_color = vec3(1.0f);
+			mat[2 + i].emissive = vec3(0.1f + 0.2f * (i & 1), 0.1f + 0.1f * (i & 2), 0.1f + 0.05f * (i & 4));
+		}
 
 		BufferCreateInfo bufinfo = {};
 		bufinfo.size = sizeof(mat);
@@ -126,13 +132,14 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 				float pos_z = 10.0f * (2.0f * (float(z) + 0.5f) / 4.0f - 1.0f);
 
 				const float extent = 20.0f * 0.95f / 4.0f;
-				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.9f, pos_z - 0.5f * extent);
-				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.91f, pos_z + 0.5f * extent);
+				geom.bb_min = vec3(pos_x - 0.5f * extent, 7.5f, pos_z - 0.5f * extent);
+				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.9f, pos_z + 0.5f * extent);
 
 				geometries.push_back(geom);
 			}
 		}
 
+		int material_index = 2;
 		for (int z = -5; z <= 5; z += 5)
 		{
 			for (int x = -5; x <= 5; x += 5)
@@ -144,6 +151,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 				geom.type = GEOMETRY_TYPE_SPHERE;
 				geom.bb_min = vec3(x, 2, z) - vec3(1.5f);
 				geom.bb_max = vec3(x, 2, z) + vec3(1.5f);
+				geom.material_index = material_index++;
 				geometries.push_back(geom);
 			}
 		}

@@ -84,18 +84,6 @@ float ray_query_sample_shadow_distance(vec3 pos, vec3 dir, float tmin, float tma
         return -1.0;
 }
 
-#if 0
-// TODO: Could be extended to normal + PBR + etc.
-vec3 ray_query_sample_material(uint meshlet_index, uint prim_id, uint material_index, vec2 bary)
-{
-    uint tex_index, samp_index;
-    vec2 uv, uv0, uv1, uv2;
-    if (!ray_query_resolve_material_uv(meshlet_index, prim_id, material_index, bary, tex_index, samp_index, uv, uv0, uv1, uv2))
-        return vec3(1.0);
-    return textureLod(nonuniformEXT(sampler2D(GLOBAL_IMAGES[tex_index], GLOBAL_SAMPLERS[samp_index])), uv, 0.0).rgb;
-}
-#endif
-
 #ifdef RAY_QUERY_MESHLET
 // Extend as needed.
 struct IntersectedMaterial

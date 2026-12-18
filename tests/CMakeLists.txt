@@ -36,6 +36,11 @@ if (NOT ANDROID)
     target_compile_definitions(triangle-test PRIVATE ASSET_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
 endif()
 
+add_granite_application(restir-sandbox restir_sandbox.cpp)
+if (NOT ANDROID)
+    target_compile_definitions(restir-sandbox PRIVATE ASSET_DIRECTORY=\"${CMAKE_CURRENT_SOURCE_DIR}/assets\")
+endif()
+
 if (GRANITE_FFMPEG)
     add_granite_application(scaler-test scaler.cpp)
     target_link_libraries(scaler-test PRIVATE granite-video)

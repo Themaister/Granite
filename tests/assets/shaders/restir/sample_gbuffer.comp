@@ -1,0 +1,32 @@
+#version 450
+
+#include "tracer.h"
+#pragma optimize off
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+layout(set = 1, binding = 0) writeonly uniform image2D uImage;
+
+layout(push_constant) uniform Registers
+{
+    mat4 inv_view_projection;
+    vec3 camera_position;
+    vec2 inv_resolution;
+    int num_geometries;
+} registers;
+
+void main()
+{
+    vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution;
+    vec4 clip = registers.inv_view_projection * vec4(2.0 * uv - 1.0, 1.0, 1.0);
+    vec3 dir = normalize(clip.xyz / clip.w - registers.camera_position);
+
+    ShadingParameters shading;
+    float t;
+    bool has_hit = trace_ray(registers.camera_position, dir, 1e6, t, shading, registers.num_geometries);
+
+    if (has_hit)
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(shading.normal * 0.5 + 0.5, 0.0));
+    else
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(0));
+}

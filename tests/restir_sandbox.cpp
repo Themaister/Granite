@@ -24,6 +24,7 @@
 #include "command_buffer.hpp"
 #include "device.hpp"
 #include "os_filesystem.hpp"
+#include "common_renderer_data.hpp"
 #include "muglm/muglm_impl.hpp"
 #include "render_context.hpp"
 #include "camera.hpp"
@@ -62,12 +63,20 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		get_wsi().set_backbuffer_format(BackbufferFormat::UNORM);
 		EVENT_MANAGER_REGISTER_LATCH(ReSTIRApplication, on_device_created, on_device_destroyed, DeviceCreatedEvent);
 
-		camera.look_at(vec3(8, 7, 8), vec3(0));
+		camera.look_at(vec3(8, 7, 8), vec3(0, 4, 0));
 		camera.set_depth_range_infinite(0.01f);
 		camera.set_fovy(1.2f);
 	}
 
-	ImageHandle gbuffer;
+	enum
+	{
+		METHOD_DEBUG = 0,
+		METHOD_RANDOM_HEMISPHERE,
+		METHOD_SBTN,
+		METHOD_COUNT
+	};
+
+	ImageHandle outputs[METHOD_COUNT];
 	BufferHandle geometry_buffer;
 	BufferHandle material_buffer;
 
@@ -77,7 +86,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		mat[0].base_color = vec3(1.0f);
 		mat[0].emissive = vec3(0.0f);
 		mat[1].base_color = vec3(1.0f);
-		mat[1].emissive = vec3(10.0f);
+		mat[1].emissive = vec3(5.0f);
 
 		BufferCreateInfo bufinfo = {};
 		bufinfo.size = sizeof(mat);
@@ -115,9 +124,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 				float pos_x = 10.0f * (2.0f * (float(x) + 0.5f) / 4.0f - 1.0f);
 				float pos_z = 10.0f * (2.0f * (float(z) + 0.5f) / 4.0f - 1.0f);
 
-				const float extent = 20.0f * 0.90f / 4.0f;
-				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.0f, pos_z - 0.5f * extent);
-				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.1f, pos_z + 0.5f * extent);
+				const float extent = 20.0f * 0.85f / 4.0f;
+				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.9f, pos_z - 0.5f * extent);
+				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.91f, pos_z + 0.5f * extent);
 
 				geometries.push_back(geom);
 			}
@@ -144,21 +153,28 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 	void on_device_created(const DeviceCreatedEvent &e)
 	{
+		e.get_device().get_shader_manager().add_include_directory("builtin://shaders/inc");
+
 		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
-		gbuffer = e.get_device().create_image(info);
+
+		for (auto &output : outputs)
+			output = e.get_device().create_image(info);
 
 		init_geometries(e.get_device());
 	}
 
 	void on_device_destroyed(const DeviceCreatedEvent &)
 	{
-		gbuffer.reset();
+		for (auto &output : outputs)
+			output.reset();
 		geometry_buffer.reset();
 		material_buffer.reset();
 	}
+
+	uint32_t seed = 0;
 
 	void render_frame(double, double elapsed_time)
 	{
@@ -178,30 +194,63 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		{
 			alignas(16) mat4 inv_view_projection;
 			alignas(16) vec3 camera_position;
+			uint32_t num_samples;
 			alignas(8) vec2 inv_resolution;
-			int num_geometries;
+			uint32_t num_geometries;
+			uint32_t seed;
 		} push = {};
 
 		push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 		push.camera_position = context.get_render_parameters().camera_position;
-		push.inv_resolution.x = 1.0f / float(gbuffer->get_width());
-		push.inv_resolution.y = 1.0f / float(gbuffer->get_height());
 		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
-		cmd->push_constants(&push, 0, sizeof(push));
+		push.seed = seed++;
 
-		cmd->set_storage_texture(1, 0, gbuffer->get_view());
+		const struct
+		{
+			ImageView *view;
+			uint32_t method;
+			uint32_t num_samples;
+			uint32_t offset_x;
+			uint32_t offset_y;
+		} runs[] = {
+			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0 },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 1024, 512, 0 },
+			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 128, 0, 512 },
+		};
 
 		cmd->barrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-		             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-		cmd->dispatch((gbuffer->get_width() + 7) / 8, (gbuffer->get_height() + 7) / 8, 1);
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+		cmd->set_texture(1, 1, *cmd->get_device().get_resource_manager().get_image_view_blocking(
+			                 GRANITE_COMMON_RENDERER_DATA()->blue_noise_table));
+
+		for (auto &run : runs)
+		{
+			push.inv_resolution.x = 1.0f / float(run.view->get_view_width());
+			push.inv_resolution.y = 1.0f / float(run.view->get_view_height());
+			push.num_samples = run.num_samples;
+			cmd->push_constants(&push, 0, sizeof(push));
+
+			cmd->set_storage_texture(1, 0, *run.view);
+			cmd->set_specialization_constant_mask(1);
+			cmd->set_specialization_constant(0, run.method);
+			cmd->dispatch((run.view->get_view_width() + 7) / 8, (run.view->get_view_height() + 7) / 8, 1);
+			cmd->set_specialization_constant_mask(0);
+		}
+
 		cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT,
 		             VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
 		cmd->begin_render_pass(device.get_swapchain_render_pass(SwapchainRenderPass::ColorOnly));
-		cmd->set_texture(0, 0, gbuffer->get_view(), StockSampler::LinearClamp);
-		cmd->set_viewport({ 0, 0, float(gbuffer->get_width()), float(gbuffer->get_height()), 0, 1 });
-		CommandBufferUtil::draw_fullscreen_quad(*cmd,
-			"builtin://shaders/quad.vert", "builtin://shaders/blit.frag");
+
+		for (auto &run : runs)
+		{
+			cmd->set_texture(0, 0, *run.view, StockSampler::LinearClamp);
+			cmd->set_viewport({ float(run.offset_x), float(run.offset_y), float(run.view->get_view_width()), float(run.view->get_view_height()), 0, 1 });
+			CommandBufferUtil::draw_fullscreen_quad(*cmd,
+				"builtin://shaders/quad.vert", "builtin://shaders/blit.frag");
+		}
+
 		cmd->end_render_pass();
 		device.submit(cmd);
 	}

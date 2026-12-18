@@ -49,7 +49,7 @@ static void generate_blue_noise_gtx(Filesystem *fs)
 		char path[1024];
 		snprintf(path, sizeof(path), "/tmp/STBN/stbn_scalar_2Dx1Dx1D_128x128x64x1_%u.png", layer);
 		int w, h, c;
-		auto *data = stbi_load(path, &w, &h, &c, 4);
+		auto *data = stbi_load(path, &w, &h, &c, 1);
 		if (!data)
 			abort();
 

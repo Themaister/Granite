@@ -1,23 +1,53 @@
 #version 450
 
+#extension GL_EXT_samplerless_texture_functions : require
 #include "tracer.h"
+#include "random.h"
 #pragma optimize off
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 1, binding = 0) writeonly uniform image2D uImage;
+layout(set = 1, binding = 1) uniform texture2DArray uBlue;
 
 layout(push_constant) uniform Registers
 {
     mat4 inv_view_projection;
     vec3 camera_position;
+    int num_samples;
     vec2 inv_resolution;
     int num_geometries;
+    int seed;
 } registers;
 
 vec3 falloff(vec3 c, float t)
 {
     return c * exp(-t / 10.0);
+}
+
+layout(constant_id = 0) const int METHOD = 0;
+
+const int METHOD_DEBUG = 0;
+const int METHOD_RANDOM_HEMISPHERE = 1;
+const int METHOD_STBN = 2;
+
+vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
+{
+    vec3 up = abs(normal.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+    vec3 right = normalize(cross(normal, up));
+    up = cross(right, normal);
+
+    float angle = (r.x - 0.5) * 3.1415628 * 2.0;
+    float cos_rotation = cos(angle);
+    float sin_rotation = sin(angle);
+
+    float n_align = sqrt(r.y);
+    float radius = sqrt(1.0 - r.y);
+
+    // Importance sampled towards normal.
+    // The final incoming ambient light should scale by the PDF, so the terms should cancel.
+    mat3 tbn = mat3(right, up, normal);
+    return tbn * vec3(cos_rotation * radius, sin_rotation * radius, n_align);
 }
 
 void main()
@@ -30,8 +60,67 @@ void main()
     float t;
     bool has_hit = trace_ray(registers.camera_position, dir, 1e6, t, shading, registers.num_geometries);
 
+    vec3 write_out = vec3(0.0);
+
     if (has_hit)
-        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(shading.emissive + falloff(shading.normal * 0.5 + 0.5, t), 0.0));
-    else
-        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(0));
+    {
+        vec3 hit_position = registers.camera_position + dir * t;
+
+        if (METHOD == METHOD_DEBUG)
+        {
+            write_out = shading.emissive + falloff(shading.normal * 0.5 + 0.5, t);
+        }
+        else if (METHOD == METHOD_RANDOM_HEMISPHERE)
+        {
+            // Brute force cosine-weighted hemisphere with uniform white noise sampling (the worst possible).
+            seed_t seed = seed_t(gl_GlobalInvocationID.xy, registers.seed);
+
+            vec3 light = shading.emissive;
+            vec3 base_color = shading.base_color;
+            vec3 lambertian = vec3(0.0);
+            vec3 normal = shading.normal;
+
+            // Query direct lighting with naive method.
+            for (int i = 0; i < registers.num_samples; i++)
+            {
+                vec3 hemisphere_dir = ray_query_generate_hemisphere(normal, random2_iterate(seed));
+
+                // The terms cancel out where we use cosine hemisphere sampling.
+                // Lambertial BRDF would be cos / pi, and PDF is also cos / pi.
+                if (trace_ray(hit_position + 0.001 * normal, hemisphere_dir, 1e6, t, shading, registers.num_geometries))
+                    lambertian += base_color * shading.emissive;
+            }
+
+            lambertian /= float(registers.num_samples);
+            light += lambertian;
+
+            light = clamp(light, vec3(0), vec3(1));
+            write_out = pow(light, vec3(1.0 / 2.2));
+        }
+        else if (METHOD == METHOD_STBN)
+        {
+            vec3 light = shading.emissive;
+            vec3 base_color = shading.base_color;
+            vec3 lambertian = vec3(0.0);
+            vec3 normal = shading.normal;
+
+            // Query direct lighting with naive hemisphere, but SBTN distribution.
+            for (int i = 0; i < 64; i++)
+            {
+                vec3 hemisphere_dir = ray_query_generate_hemisphere(normal,
+                        sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, i, 0));
+
+                if (trace_ray(hit_position + 0.001 * normal, hemisphere_dir, 1e6, t, shading, registers.num_geometries))
+                    lambertian += base_color * shading.emissive;
+            }
+
+            lambertian /= float(64.0);
+            light += lambertian;
+
+            light = clamp(light, vec3(0), vec3(1));
+            write_out = pow(light, vec3(1.0 / 2.2));
+        }
+    }
+
+    imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(write_out, 1.0));
 }

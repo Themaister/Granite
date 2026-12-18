@@ -115,13 +115,13 @@ bool trace_sphere(vec3 pos, vec3 dir, float tmax, vec3 center, float radius, out
     if (under_sqrt < 0.0)
         return false;
 
-    float d = sqrt(under_sqrt);
+    float d = sqrt(under_sqrt) / (2.0 * a);
     float t_base = -b / (2.0 * a);
 
     float t0 = t_base - d;
     float t1 = t_base + d;
 
-    if (t0 < 0.0 && t1 <= tmax)
+    if (t0 < 0.0 && t1 >= 0.0 && t1 <= tmax)
     {
         // We start inside the sphere. Normal goes towards center of sphere.
         vec3 hit_pos = pos + t1 * dir;

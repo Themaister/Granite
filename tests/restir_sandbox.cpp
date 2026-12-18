@@ -62,7 +62,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		get_wsi().set_backbuffer_format(BackbufferFormat::UNORM);
 		EVENT_MANAGER_REGISTER_LATCH(ReSTIRApplication, on_device_created, on_device_destroyed, DeviceCreatedEvent);
 
-		camera.look_at(vec3(0, 2, 5), vec3(0));
+		camera.look_at(vec3(8, 7, 8), vec3(0));
 		camera.set_depth_range_infinite(0.01f);
 		camera.set_fovy(1.2f);
 	}
@@ -71,29 +71,75 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 	BufferHandle geometry_buffer;
 	BufferHandle material_buffer;
 
-	enum { NumGeometries = 2 };
-
 	void init_geometries(Device &device)
 	{
-		RTMaterial mat[1] = {};
+		RTMaterial mat[2] = {};
+		mat[0].base_color = vec3(1.0f);
+		mat[0].emissive = vec3(0.0f);
+		mat[1].base_color = vec3(1.0f);
+		mat[1].emissive = vec3(10.0f);
+
 		BufferCreateInfo bufinfo = {};
 		bufinfo.size = sizeof(mat);
 		bufinfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
 		bufinfo.domain = BufferDomain::Device;
 		material_buffer = device.create_buffer(bufinfo, mat);
 
-		RTGeometry geom[2] = {};
+		std::vector<RTGeometry> geometries;
+		RTGeometry geom = {};
 
-		geom[1].type = GEOMETRY_TYPE_SPHERE;
-		geom[1].bb_min = vec3(-0.5f);
-		geom[1].bb_max = vec3(+0.5f);
+		// Boundary of the scene.
+		geom = {};
+		geom.type = GEOMETRY_TYPE_BOX;
+		geom.bb_min = vec3(-10, 0, -10);
+		geom.bb_max = vec3(10, 10, 10);
+		geometries.push_back(geom);
 
-		geom[0].type = GEOMETRY_TYPE_BOX;
-		geom[0].bb_min = vec3(-1);
-		geom[0].bb_max = vec3(+1);
+		// Area light that fills the area.
+		geom = {};
+		geom.type = GEOMETRY_TYPE_BOX;
+		geom.bb_min = vec3(-9.0f, 9.0f, -9.0f);
+		geom.bb_max = vec3(9.0f, 9.9f, 9.0f);
+		geom.material_index = 1;
+		geometries.push_back(geom);
 
-		bufinfo.size = sizeof(geom);
-		geometry_buffer = device.create_buffer(bufinfo, geom);
+		// Add some blockers that should shadow the light.
+
+		for (int z = 0; z < 4; z++)
+		{
+			for (int x = 0; x < 4; x++)
+			{
+				geom = {};
+				geom.type = GEOMETRY_TYPE_BOX;
+
+				float pos_x = 10.0f * (2.0f * (float(x) + 0.5f) / 4.0f - 1.0f);
+				float pos_z = 10.0f * (2.0f * (float(z) + 0.5f) / 4.0f - 1.0f);
+
+				const float extent = 20.0f * 0.90f / 4.0f;
+				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.0f, pos_z - 0.5f * extent);
+				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.1f, pos_z + 0.5f * extent);
+
+				geometries.push_back(geom);
+			}
+		}
+
+		for (int z = -5; z <= 5; z += 5)
+		{
+			for (int x = -5; x <= 5; x += 5)
+			{
+				if (x == 0 && z == 0)
+					continue;
+
+				geom = {};
+				geom.type = GEOMETRY_TYPE_SPHERE;
+				geom.bb_min = vec3(x, 2, z) - vec3(1.5f);
+				geom.bb_max = vec3(x, 2, z) + vec3(1.5f);
+				geometries.push_back(geom);
+			}
+		}
+
+		bufinfo.size = geometries.size() * sizeof(RTGeometry);
+		geometry_buffer = device.create_buffer(bufinfo, geometries.data());
 	}
 
 	void on_device_created(const DeviceCreatedEvent &e)
@@ -140,7 +186,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		push.camera_position = context.get_render_parameters().camera_position;
 		push.inv_resolution.x = 1.0f / float(gbuffer->get_width());
 		push.inv_resolution.y = 1.0f / float(gbuffer->get_height());
-		push.num_geometries = NumGeometries;
+		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
 		cmd->push_constants(&push, 0, sizeof(push));
 
 		cmd->set_storage_texture(1, 0, gbuffer->get_view());

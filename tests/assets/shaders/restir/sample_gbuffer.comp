@@ -15,6 +15,11 @@ layout(push_constant) uniform Registers
     int num_geometries;
 } registers;
 
+vec3 falloff(vec3 c, float t)
+{
+    return c * exp(-t / 10.0);
+}
+
 void main()
 {
     vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution;
@@ -26,7 +31,7 @@ void main()
     bool has_hit = trace_ray(registers.camera_position, dir, 1e6, t, shading, registers.num_geometries);
 
     if (has_hit)
-        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(shading.normal * 0.5 + 0.5, 0.0));
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(shading.emissive + falloff(shading.normal * 0.5 + 0.5, t), 0.0));
     else
         imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(0));
 }

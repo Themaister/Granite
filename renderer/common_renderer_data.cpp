@@ -36,9 +36,11 @@ namespace Granite
 static void generate_blue_noise_gtx(Filesystem *fs)
 {
 	Vulkan::MemoryMappedTexture tex;
-	tex.set_2d(VK_FORMAT_R8_UNORM, 128, 128, 64, 1);
+	tex.set_2d(VK_FORMAT_R16_UNORM, 128, 128, 64, 1);
 	if (!tex.map_write(*fs, "builtin://textures/blue/blue_stbn.gtx"))
 		abort();
+
+	std::mt19937 rnd(0);
 
 	constexpr int Layers = 64;
 	constexpr int Height = 128;
@@ -56,9 +58,11 @@ static void generate_blue_noise_gtx(Filesystem *fs)
 		if (w != Width || h != Height)
 			abort();
 
+		// Add some dither in the LSBs to make sure that we don't get weird diffraction patterns when sampling a hemisphere.
+		// Clamp to 0xfffe instead of 0xffff to make sure the distribution is [0, 1), and not [0, 1].
 		for (int y = 0; y < Height; y++)
 			for (int x = 0; x < Width; x++)
-				*tex.get_layout().data_2d<uint8_t>(x, y, layer) = data[c * (y * w + x) + 0];
+				*tex.get_layout().data_2d<uint16_t>(x, y, layer) = clamp(data[c * (y * w + x) + 0] * 0x0101 + (int(rnd() & 0xff) - 0x80), 0, 0xfffe);
 
 		stbi_image_free(data);
 	}

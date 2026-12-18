@@ -10,7 +10,7 @@ float sample_blue_noise1(texture2DArray tex, uvec2 coord, uint samp, uint dim)
 {
 	// Pick some primes to sample at shifted offsets. Autocorrelation of blue noise falls off very quickly,
 	// so this should be okay.
-	return clamp(texelFetch(tex, ivec3(coord + ivec2(37, 17) * dim, samp) & ivec3(127, 127, 63), 0).x, 0.0, 0.9999);
+	return texelFetch(tex, ivec3(coord + ivec2(37, 17) * dim, samp) & ivec3(127, 127, 63), 0).x;
 }
 
 vec2 sample_blue_noise2(texture2DArray tex, uvec2 coord, uint samp, uint dim)

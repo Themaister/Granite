@@ -7,7 +7,7 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 1, binding = 0) writeonly uniform image2D uImage;
+layout(set = 1, binding = 0, rgba16f) uniform image2D uImage;
 layout(set = 1, binding = 1) uniform texture2DArray uBlue;
 
 layout(push_constant) uniform Registers
@@ -30,6 +30,7 @@ layout(constant_id = 0) const int METHOD = 0;
 const int METHOD_DEBUG = 0;
 const int METHOD_RANDOM_HEMISPHERE = 1;
 const int METHOD_STBN = 2;
+const int METHOD_RANDOM_HEMISPHERE_TEMPORAL = 3;
 
 vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
@@ -70,10 +71,10 @@ void main()
         {
             write_out = shading.emissive + falloff(shading.normal * 0.5 + 0.5, t);
         }
-        else if (METHOD == METHOD_RANDOM_HEMISPHERE)
+        else if (METHOD == METHOD_RANDOM_HEMISPHERE || METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL)
         {
             // Brute force cosine-weighted hemisphere with uniform white noise sampling (the worst possible).
-            seed_t seed = seed_t(gl_GlobalInvocationID.xy, registers.seed);
+            seed_t seed = seed_t(gl_GlobalInvocationID.xy, METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL ? registers.seed : 0);
 
             vec3 light = shading.emissive;
             vec3 base_color = shading.base_color;
@@ -93,9 +94,7 @@ void main()
 
             lambertian /= float(registers.num_samples);
             light += lambertian;
-
-            light = clamp(light, vec3(0), vec3(1));
-            write_out = pow(light, vec3(1.0 / 2.2));
+            write_out = light;
         }
         else if (METHOD == METHOD_STBN)
         {
@@ -104,8 +103,10 @@ void main()
             vec3 lambertian = vec3(0.0);
             vec3 normal = shading.normal;
 
+            const int STBN_SAMPLES = 64;
+
             // Query direct lighting with naive hemisphere, but SBTN distribution.
-            for (int i = 0; i < 64; i++)
+            for (int i = 0; i < STBN_SAMPLES; i++)
             {
                 vec3 hemisphere_dir = ray_query_generate_hemisphere(normal,
                         sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, i, 0));
@@ -114,13 +115,19 @@ void main()
                     lambertian += base_color * shading.emissive;
             }
 
-            lambertian /= float(64.0);
+            lambertian /= float(STBN_SAMPLES);
             light += lambertian;
-
-            light = clamp(light, vec3(0), vec3(1));
-            write_out = pow(light, vec3(1.0 / 2.2));
+            write_out = light;
         }
     }
 
-    imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(write_out, 1.0));
+    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL)
+    {
+        vec4 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy));
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), mix(orig, vec4(write_out, 1.0), 0.01));
+    }
+    else
+    {
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(write_out, 1.0));
+    }
 }

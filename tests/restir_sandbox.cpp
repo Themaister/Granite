@@ -60,7 +60,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 {
 	ReSTIRApplication()
 	{
-		get_wsi().set_backbuffer_format(BackbufferFormat::UNORM);
+		get_wsi().set_backbuffer_format(BackbufferFormat::sRGB);
 		EVENT_MANAGER_REGISTER_LATCH(ReSTIRApplication, on_device_created, on_device_destroyed, DeviceCreatedEvent);
 
 		camera.look_at(vec3(8, 7, 8), vec3(0, 4, 0));
@@ -73,6 +73,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		METHOD_DEBUG = 0,
 		METHOD_RANDOM_HEMISPHERE,
 		METHOD_SBTN,
+		METHOD_RANDOM_HEMISPHERE_TEMPORAL,
 		METHOD_COUNT
 	};
 
@@ -124,7 +125,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 				float pos_x = 10.0f * (2.0f * (float(x) + 0.5f) / 4.0f - 1.0f);
 				float pos_z = 10.0f * (2.0f * (float(z) + 0.5f) / 4.0f - 1.0f);
 
-				const float extent = 20.0f * 0.85f / 4.0f;
+				const float extent = 20.0f * 0.95f / 4.0f;
 				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.9f, pos_z - 0.5f * extent);
 				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.91f, pos_z + 0.5f * extent);
 
@@ -155,13 +156,24 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 	{
 		e.get_device().get_shader_manager().add_include_directory("builtin://shaders/inc");
 
-		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_A2B10G10R10_UNORM_PACK32);
-		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT;
+		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R16G16B16A16_SFLOAT);
+		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
 
+		auto cmd = e.get_device().request_command_buffer();
+
 		for (auto &output : outputs)
+		{
 			output = e.get_device().create_image(info);
+			cmd->clear_image(*output, {});
+		}
+
+		cmd->barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+		             VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+		             VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+		e.get_device().submit(cmd);
 
 		init_geometries(e.get_device());
 	}
@@ -203,6 +215,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		push.inv_view_projection = context.get_render_parameters().inv_view_projection;
 		push.camera_position = context.get_render_parameters().camera_position;
 		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
+
 		push.seed = seed++;
 
 		const struct
@@ -214,8 +227,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			uint32_t offset_y;
 		} runs[] = {
 			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0 },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 1024, 512, 0 },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 64, 512, 0 },
 			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 128, 0, 512 },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 64, 512, 512 },
 		};
 
 		cmd->barrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,

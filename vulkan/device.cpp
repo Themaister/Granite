@@ -5182,7 +5182,9 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	VkBufferCreateInfo info = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
 	VkBufferUsageFlags2CreateInfo usage2 = { VK_STRUCTURE_TYPE_BUFFER_USAGE_FLAGS_2_CREATE_INFO };
 	info.size = create_info.size;
-	usage2.usage = create_info.usage | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	usage2.usage = create_info.usage | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	if (create_info.domain != BufferDomain::CachedHost)
+		usage2.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 	if (get_device_features().vk12_features.bufferDeviceAddress)
 		usage2.usage |= VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -5339,7 +5341,9 @@ BufferHandle Device::create_buffer(const BufferCreateInfo &create_info, const vo
 	}
 
 	auto tmpinfo = create_info;
-	tmpinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	tmpinfo.usage |= VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	if (create_info.domain != BufferDomain::CachedHost)
+		tmpinfo.usage |= VK_BUFFER_USAGE_TRANSFER_SRC_BIT;
 
 	VkDeviceAddress bda = 0;
 	if (get_device_features().vk12_features.bufferDeviceAddress)

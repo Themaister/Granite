@@ -50,7 +50,6 @@ void main()
     float light_area = light_extent.x * light_extent.y;
 
     float winning_p_hat = -1.0;
-    float Z = 0.0;
 
     const int M = 32;
     for (int i = 0; i < M; i++)
@@ -84,8 +83,6 @@ void main()
     }
     else
     {
-        Z = 1.0;
-
 #define PRIMARY_VISIBILITY
 #ifdef PRIMARY_VISIBILITY
         vec2 r = unpackUnorm2x16(reservoir.samp);
@@ -99,10 +96,7 @@ void main()
         ShadingParameters shading;
         float t;
         if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries))
-        {
-            Z = 0.0;
             reservoir.W_sum = 0.0;
-        }
 #endif
     }
 
@@ -135,25 +129,12 @@ void main()
 
         if (update_reservoir(reservoir, prev.samp, w * prev.W_y * prev.M, prev.M, seed))
             winning_p_hat = p_hat;
-
-        if (prev.W_y > 0.0)
-            Z += prev.M;
     }
 
     if (winning_p_hat < 0.0)
-    {
         reservoir = init_reservoir();
-    }
     else
-    {
-//#define UNBIASED_ESTIMATE
-#ifdef UNBIASED_ESTIMATE
-        Z = max(Z, 1e-10);
-        reservoir.W_y = reservoir.W_sum / (Z * winning_p_hat);
-#else
         reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
-#endif
-    }
 
     imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), encode_reservoir(reservoir).xyxy);
 }

@@ -26,6 +26,9 @@ layout(push_constant) uniform Registers
 
 const float PI = 3.1415628;
 
+// Limit influence from previous frames.
+const float MAX_M_FACTOR = 20.0;
+
 void main()
 {
     vec2 uv = (vec2(gl_GlobalInvocationID.xy) + 0.5) * registers.inv_resolution;
@@ -47,6 +50,7 @@ void main()
     float light_area = light_extent.x * light_extent.y;
 
     float winning_p_hat = -1.0;
+    float Z = 0.0;
 
     const int M = 32;
     for (int i = 0; i < M; i++)
@@ -80,6 +84,8 @@ void main()
     }
     else
     {
+        Z = 1.0;
+
 #define PRIMARY_VISIBILITY
 #ifdef PRIMARY_VISIBILITY
         vec2 r = unpackUnorm2x16(reservoir.samp);
@@ -93,7 +99,10 @@ void main()
         ShadingParameters shading;
         float t;
         if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries))
+        {
+            Z = 0.0;
             reservoir.W_sum = 0.0;
+        }
 #endif
     }
 
@@ -104,8 +113,7 @@ void main()
 
     if (is_reservoir_valid(prev))
     {
-        // Limit influence from previous frames.
-        prev.M = min(prev.M, 20.0 * reservoir.M);
+        prev.M = min(prev.M, MAX_M_FACTOR * reservoir.M);
 
         vec2 r = unpackUnorm2x16(prev.samp);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
@@ -127,12 +135,25 @@ void main()
 
         if (update_reservoir(reservoir, prev.samp, w * prev.W_y * prev.M, prev.M, seed))
             winning_p_hat = p_hat;
+
+        if (prev.W_y > 0.0)
+            Z += prev.M;
     }
 
     if (winning_p_hat < 0.0)
+    {
         reservoir = init_reservoir();
+    }
     else
+    {
+//#define UNBIASED_ESTIMATE
+#ifdef UNBIASED_ESTIMATE
+        Z = max(Z, 1e-10);
+        reservoir.W_y = reservoir.W_sum / (Z * winning_p_hat);
+#else
         reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+#endif
+    }
 
     imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), encode_reservoir(reservoir).xyxy);
 }

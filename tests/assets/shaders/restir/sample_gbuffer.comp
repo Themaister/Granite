@@ -23,6 +23,7 @@ layout(push_constant) uniform Registers
     vec2 inv_resolution;
     int num_geometries;
     int seed;
+    int sample_count;
 } registers;
 
 const float PI = 3.1415628;
@@ -180,21 +181,25 @@ void main()
 
         ResolvedReservoir reservoir = decode_reservoir(texelFetch(uReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
 
-        vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, unpackUnorm2x16(reservoir.samp));
-        vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
-        vec3 start_trace_pos = hit_position;
-        vec3 to_light = light_pos - start_trace_pos;
-        vec3 shadow_dir = normalize(to_light);
-        float r_squared = dot(to_light, to_light);
-        float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
-        float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
-        write_out = reservoir.W_y * base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
+        if (is_reservoir_valid(reservoir))
+        {
+            vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, unpackUnorm2x16(reservoir.samp));
+            vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
+            vec3 start_trace_pos = hit_position;
+            vec3 to_light = light_pos - start_trace_pos;
+            vec3 shadow_dir = normalize(to_light);
+            float r_squared = dot(to_light, to_light);
+            float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
+            float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
+            write_out = reservoir.W_y * base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
+        }
     }
 
     if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL || METHOD == METHOD_RESERVOIR)
     {
-        vec4 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy));
-        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), mix(orig, vec4(write_out, 1.0), 0.05));
+        vec3 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy)).rgb;
+        vec3 new_value = orig + (write_out - orig) / float(registers.sample_count + 1);
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), vec4(new_value, 1.0));
     }
     else
     {

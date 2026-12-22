@@ -62,10 +62,18 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 	{
 		get_wsi().set_backbuffer_format(BackbufferFormat::sRGB);
 		EVENT_MANAGER_REGISTER_LATCH(ReSTIRApplication, on_device_created, on_device_destroyed, DeviceCreatedEvent);
+		EVENT_MANAGER_REGISTER(ReSTIRApplication, on_key_pressed, KeyboardEvent);
 
 		camera.look_at(vec3(8, 7, 8), vec3(0, 4, 0));
 		camera.set_depth_range_infinite(0.01f);
 		camera.set_fovy(1.2f);
+	}
+
+	bool on_key_pressed(const KeyboardEvent &e)
+	{
+		if (e.get_key_state() == KeyState::Pressed && e.get_key() == Key::R)
+			sample_count = 0;
+		return true;
 	}
 
 	enum
@@ -258,6 +266,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 	}
 
 	uint32_t seed = 0;
+	uint32_t sample_count = 0;
 
 	void render_frame(double, double)
 	{
@@ -310,6 +319,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			alignas(8) vec2 inv_resolution;
 			uint32_t num_geometries;
 			uint32_t seed;
+			uint32_t sample_count;
 		} trace_push = {};
 
 		// Initial sampling + temporal reuse. (ReSTIR).
@@ -361,10 +371,10 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			uint32_t offset_y;
 		} runs[] = {
 			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0 },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 64, 512, 0 },
-			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512 },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 64, 512, 512 },
-			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 64, 1024, 0 },
+			//{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0 },
+			//{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512 },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512 },
+			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 16, 1024, 0 },
 			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512 },
 		};
 
@@ -373,6 +383,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		cmd->set_texture(1, 5, output_reservoir->get_view());
 
 		trace_push.seed = seed++;
+		trace_push.sample_count = sample_count;
 
 		cmd->set_texture(1, 2, base_color->get_view());
 		cmd->set_texture(1, 3, normal->get_view());
@@ -409,6 +420,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		device.submit(cmd);
 
 		std::swap(output_reservoir, history_reservoir);
+		sample_count++;
 	}
 
 	FPSCamera camera;

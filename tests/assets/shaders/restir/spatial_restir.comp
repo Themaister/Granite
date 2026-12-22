@@ -48,12 +48,12 @@ void main()
 
     float winning_p_hat = -1.0;
 
+    // Unbiased factor.
+    float Z = 0.0;
+
     {
         ResolvedReservoir self = decode_reservoir(
                 texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
-
-        //if (self.W_y == 0.0)
-        //    self.M *= 0.1;
 
         vec2 r = unpackUnorm2x16(self.samp);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
@@ -70,31 +70,40 @@ void main()
         float p_hat = length(lambertian);
         if (update_reservoir(reservoir, self.samp, p_hat * self.W_y * self.M, self.M, seed))
             winning_p_hat = p_hat;
+
+        if (self.W_y > 0.0)
+            Z += self.M;
+        else
+            Z += 1.0;
     }
 
     const int M = 5;
     for (int i = 0; i < M; i++)
     {
         vec2 r = random2_iterate(seed);
+        // Biased toward center.
         const float DiskRadius = 30.0;
-        r.x = sqrt(r.x);
+#if 0
+        //r.x = sqrt(r.x);
         float angle = (r.y - 0.5) * 2.0 * PI;
         float c = cos(angle);
         float s = sin(angle);
         ivec2 offset = ivec2(roundEven(vec2(c, s) * r.x * DiskRadius));
+#else
+        ivec2 offset = ivec2(roundEven((r * 2.0 - 1.0) * DiskRadius));
+#endif
 
         ivec2 neighbor_coord = ivec2(gl_GlobalInvocationID.xy) + offset;
 
         vec3 neighbor_normal = texelFetch(uNormal, neighbor_coord, 0).xyz;
         float neighbor_t = texelFetch(uT, neighbor_coord, 0).x;
 
-        if (dot(neighbor_normal, normal) > 0.98 && abs(neighbor_t - t) < 0.5)
+        if (dot(neighbor_normal, normal) > 0.98 && abs(neighbor_t - t) < 0.2)
         {
             ResolvedReservoir neighbor = decode_reservoir(
-                    texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy) + offset, 0).xy);
+                    texelFetch(uTemporalReservoir, neighbor_coord, 0).xy);
 
-
-            if (is_reservoir_valid(neighbor))
+            if (is_reservoir_valid(neighbor) /* && neighbor.W_y > 0.0*/)
             {
                 r = unpackUnorm2x16(neighbor.samp);
 
@@ -109,9 +118,15 @@ void main()
                 vec3 lambertian =
                     base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
 
+                // Hack to fight bias. Seems to kinda work?
+                neighbor.M *= exp(-0.025 * (offset.x * offset.x + offset.y * offset.y));
+
                 float p_hat = length(lambertian);
                 if (update_reservoir(reservoir, neighbor.samp, p_hat * neighbor.W_y * neighbor.M, neighbor.M, seed))
                     winning_p_hat = p_hat;
+
+                if (neighbor.W_y > 0.0)
+                    Z += neighbor.M;
             }
         }
     }
@@ -139,7 +154,14 @@ void main()
         if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries))
             reservoir.W_sum = 0.0;
 #endif
+
+//#define UNBIASED_ESTIMATE
+#ifdef UNBIASED_ESTIMATE
+        Z = max(Z, 1e-10);
+        reservoir.W_y = reservoir.W_sum / (Z * winning_p_hat);
+#else
         reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
+#endif
     }
 
     imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), encode_reservoir(reservoir).xyxy);

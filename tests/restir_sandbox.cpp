@@ -78,6 +78,8 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		METHOD_COUNT
 	};
 
+	ImageHandle base_color, normal, depth;
+
 	ImageHandle outputs[METHOD_COUNT];
 	BufferHandle geometry_buffer;
 	BufferHandle material_buffer;
@@ -161,9 +163,23 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		geometry_buffer = device.create_buffer(bufinfo, geometries.data());
 	}
 
+	void create_gbuffer(Device &device)
+	{
+		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R16G16B16A16_SFLOAT);
+		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		info.layout = ImageLayout::General;
+		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
+
+		base_color = device.create_image(info);
+		normal = device.create_image(info);
+		info.format = VK_FORMAT_R32_SFLOAT;
+		depth = device.create_image(info);
+	}
+
 	void on_device_created(const DeviceCreatedEvent &e)
 	{
 		e.get_device().get_shader_manager().add_include_directory("builtin://shaders/inc");
+		create_gbuffer(e.get_device());
 
 		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32B32A32_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -193,6 +209,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			output.reset();
 		geometry_buffer.reset();
 		material_buffer.reset();
+		base_color.reset();
+		normal.reset();
+		depth.reset();
 	}
 
 	uint32_t seed = 0;
@@ -207,25 +226,40 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		auto cmd = device.request_command_buffer();
 
-		cmd->set_program("assets://shaders/restir/sample_gbuffer.comp");
 		cmd->set_storage_buffer(0, 0, *geometry_buffer);
 		cmd->set_storage_buffer(0, 1, *material_buffer);
 
-		struct Push
+		cmd->barrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
 		{
-			alignas(16) mat4 inv_view_projection;
-			alignas(16) vec3 camera_position;
-			uint32_t num_samples;
-			alignas(8) vec2 inv_resolution;
-			uint32_t num_geometries;
-			uint32_t seed;
-		} push = {};
+			cmd->set_program("assets://shaders/restir/trace_gbuffer.comp");
+			cmd->set_storage_texture(1, 0, base_color->get_view());
+			cmd->set_storage_texture(1, 1, normal->get_view());
+			cmd->set_storage_texture(1, 2, depth->get_view());
 
-		push.inv_view_projection = context.get_render_parameters().inv_view_projection;
-		push.camera_position = context.get_render_parameters().camera_position;
-		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
+			struct Push
+			{
+				alignas(16) mat4 inv_view_projection;
+				alignas(16) vec3 camera_position;
+				alignas(8) vec2 inv_resolution;
+				uint32_t num_geometries;
+			} push = {};
 
-		push.seed = seed++;
+			push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+			push.camera_position = context.get_render_parameters().camera_position;
+			push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
+			push.inv_resolution.x = 1.0f / float(depth->get_width());
+			push.inv_resolution.y = 1.0f / float(depth->get_height());
+			cmd->push_constants(&push, 0, sizeof(push));
+
+			cmd->dispatch((depth->get_width() + 7) / 8, (depth->get_height() + 7) / 8, 1);
+		}
+
+		cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+		             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+		cmd->set_program("assets://shaders/restir/sample_gbuffer.comp");
 
 		const struct
 		{
@@ -242,11 +276,29 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 64, 1024, 0 },
 		};
 
-		cmd->barrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,
-					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
-
 		cmd->set_texture(1, 1, *cmd->get_device().get_resource_manager().get_image_view_blocking(
 			                 GRANITE_COMMON_RENDERER_DATA()->blue_noise_table));
+
+		struct Push
+		{
+			alignas(16) mat4 inv_view_projection;
+			alignas(16) vec3 camera_position;
+			uint32_t num_samples;
+			alignas(8) vec2 inv_resolution;
+			uint32_t num_geometries;
+			uint32_t seed;
+		} push = {};
+
+		push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+		push.camera_position = context.get_render_parameters().camera_position;
+		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
+		push.inv_resolution.x = 1.0f / float(depth->get_width());
+		push.inv_resolution.y = 1.0f / float(depth->get_height());
+		push.seed = seed++;
+
+		cmd->set_texture(1, 2, base_color->get_view());
+		cmd->set_texture(1, 3, normal->get_view());
+		cmd->set_texture(1, 4, depth->get_view());
 
 		for (auto &run : runs)
 		{

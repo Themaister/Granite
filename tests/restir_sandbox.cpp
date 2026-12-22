@@ -74,6 +74,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		METHOD_RANDOM_HEMISPHERE,
 		METHOD_SBTN,
 		METHOD_RANDOM_HEMISPHERE_TEMPORAL,
+		METHOD_RANDOM_AREA_TEMPORAL,
 		METHOD_COUNT
 	};
 
@@ -92,7 +93,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		for (int i = 0; i < 8; i++)
 		{
 			mat[2 + i].base_color = vec3(1.0f);
-			mat[2 + i].emissive = vec3(0.1f + 0.2f * (i & 1), 0.1f + 0.1f * (i & 2), 0.1f + 0.05f * (i & 4));
+			//mat[2 + i].emissive = vec3(0.1f + 0.2f * (i & 1), 0.1f + 0.1f * (i & 2), 0.1f + 0.05f * (i & 4));
 		}
 
 		BufferCreateInfo bufinfo = {};
@@ -164,7 +165,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 	{
 		e.get_device().get_shader_manager().add_include_directory("builtin://shaders/inc");
 
-		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R16G16B16A16_SFLOAT);
+		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32B32A32_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -196,7 +197,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 	uint32_t seed = 0;
 
-	void render_frame(double, double elapsed_time)
+	void render_frame(double, double)
 	{
 		auto &wsi = get_wsi();
 		auto &device = wsi.get_device();
@@ -236,8 +237,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		} runs[] = {
 			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0 },
 			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 64, 512, 0 },
-			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 128, 0, 512 },
+			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512 },
 			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 64, 512, 512 },
+			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 64, 1024, 0 },
 		};
 
 		cmd->barrier(VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0,

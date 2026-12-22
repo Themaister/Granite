@@ -7,7 +7,7 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 1, binding = 0, rgba16f) uniform image2D uImage;
+layout(set = 1, binding = 0, rgba32f) uniform image2D uImage;
 layout(set = 1, binding = 1) uniform texture2DArray uBlue;
 
 layout(push_constant) uniform Registers
@@ -20,6 +20,8 @@ layout(push_constant) uniform Registers
     int seed;
 } registers;
 
+const float PI = 3.1415628;
+
 vec3 falloff(vec3 c, float t)
 {
     return c * exp(-t / 10.0);
@@ -31,6 +33,7 @@ const int METHOD_DEBUG = 0;
 const int METHOD_RANDOM_HEMISPHERE = 1;
 const int METHOD_STBN = 2;
 const int METHOD_RANDOM_HEMISPHERE_TEMPORAL = 3;
+const int METHOD_RANDOM_AREA_TEMPORAL = 4;
 
 vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
@@ -111,6 +114,7 @@ void main()
                 vec3 hemisphere_dir = ray_query_generate_hemisphere(normal,
                         sample_blue_noise2(uBlue, gl_GlobalInvocationID.xy, i, 0));
 
+                // The pi and cos terms cancels through divider by pdf.
                 if (trace_ray(hit_position + 0.001 * normal, hemisphere_dir, 1e6, t, shading, registers.num_geometries))
                     lambertian += base_color * shading.emissive;
             }
@@ -119,12 +123,59 @@ void main()
             light += lambertian;
             write_out = light;
         }
+        else if (METHOD == METHOD_RANDOM_AREA_TEMPORAL)
+        {
+            vec3 light = shading.emissive;
+            vec3 base_color = shading.base_color;
+            vec3 lambertian = vec3(0.0);
+            vec3 normal = shading.normal;
+
+            Geometry geom = geometry.data[1];
+
+            vec2 light_extent = geom.bb_max.xz - geom.bb_min.xz;
+            float light_area = light_extent.x * light_extent.y;
+            seed_t seed = seed_t(gl_GlobalInvocationID.xy, registers.seed);
+            Material emissive = materials.data[geom.material_index];
+
+            for (int i = 0; i < registers.num_samples; i++)
+            {
+                vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, random2_iterate(seed));
+                vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
+
+                vec3 start_trace_pos = hit_position + 0.001 * normal;
+                vec3 to_light = light_pos - start_trace_pos;
+                vec3 shadow_dir = normalize(to_light);
+                float tmax = length(to_light) - 0.001; // Ideally just ignore hits from the light we're testing.
+                float r_squared = dot(to_light, to_light);
+
+                // Project the sampled area fragment onto hemisphere.
+                // This also has the effect of canceling the cos factor of emitter.
+                // So we can either treat this cosine factor as a projection of the area onto a sphere
+                // or we take lambertian emitter into account.
+                float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
+
+                // Standard.
+                float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
+
+                // For area sampling, we pick an infinitesimal section p(X) * A with probability p(X).
+                // In the Monte Carlo integral, these cancel as we make the area slice
+                // infinitesimally small.
+
+                // Shoot a shadow ray.
+                if (!trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries))
+                    lambertian += base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
+            }
+
+            lambertian /= float(registers.num_samples);
+            light += lambertian;
+            write_out = light;
+        }
     }
 
-    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL)
+    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL)
     {
         vec4 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy));
-        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), mix(orig, vec4(write_out, 1.0), 0.01));
+        imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), mix(orig, vec4(write_out, 1.0), 0.05));
     }
     else
     {

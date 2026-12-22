@@ -84,7 +84,7 @@ void main()
         // Biased toward center.
         const float DiskRadius = 30.0;
 #if 0
-        //r.x = sqrt(r.x);
+        r.x = sqrt(r.x);
         float angle = (r.y - 0.5) * 2.0 * PI;
         float c = cos(angle);
         float s = sin(angle);

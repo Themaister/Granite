@@ -145,7 +145,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 				float pos_z = 10.0f * (2.0f * (float(z) + 0.5f) / 4.0f - 1.0f);
 
 				const float extent = 20.0f * 0.95f / 4.0f;
-				geom.bb_min = vec3(pos_x - 0.5f * extent, 7.5f, pos_z - 0.5f * extent);
+				geom.bb_min = vec3(pos_x - 0.5f * extent, 8.2f, pos_z - 0.5f * extent);
 				geom.bb_max = vec3(pos_x + 0.5f * extent, 8.9f, pos_z + 0.5f * extent);
 
 				geometries.push_back(geom);

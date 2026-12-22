@@ -75,10 +75,12 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		METHOD_SBTN,
 		METHOD_RANDOM_HEMISPHERE_TEMPORAL,
 		METHOD_RANDOM_AREA_TEMPORAL,
+		METHOD_RESERVOIR,
 		METHOD_COUNT
 	};
 
 	ImageHandle base_color, normal, depth;
+	ImageHandle history_reservoir, temporal_reservoir, output_reservoir;
 
 	ImageHandle outputs[METHOD_COUNT];
 	BufferHandle geometry_buffer;
@@ -161,6 +163,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		bufinfo.size = geometries.size() * sizeof(RTGeometry);
 		geometry_buffer = device.create_buffer(bufinfo, geometries.data());
+
+		device.set_name(*geometry_buffer, "geometry-buffer");
+		device.set_name(*material_buffer, "material-buffer");
 	}
 
 	void create_gbuffer(Device &device)
@@ -174,12 +179,45 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		normal = device.create_image(info);
 		info.format = VK_FORMAT_R32_SFLOAT;
 		depth = device.create_image(info);
+
+		device.set_name(*base_color, "base-color");
+		device.set_name(*normal, "normal");
+		device.set_name(*depth, "depth");
+	}
+
+	void create_reservoir(Device &device)
+	{
+		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32_UINT);
+		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		info.layout = ImageLayout::General;
+		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
+
+		temporal_reservoir = device.create_image(info);
+		output_reservoir = device.create_image(info);
+		history_reservoir = device.create_image(info);
+
+		device.set_name(*temporal_reservoir, "temporal-reservoir");
+		device.set_name(*output_reservoir, "output-reservoir-0");
+		device.set_name(*history_reservoir, "output-reservoir-1");
+
+		auto cmd = device.request_command_buffer();
+
+		cmd->clear_image(*temporal_reservoir, {});
+		cmd->clear_image(*output_reservoir, {});
+		cmd->clear_image(*history_reservoir, {});
+
+		cmd->barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+					 VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+					 VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT);
+
+		device.submit(cmd);
 	}
 
 	void on_device_created(const DeviceCreatedEvent &e)
 	{
 		e.get_device().get_shader_manager().add_include_directory("builtin://shaders/inc");
 		create_gbuffer(e.get_device());
+		create_reservoir(e.get_device());
 
 		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32B32A32_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
@@ -192,6 +230,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		{
 			output = e.get_device().create_image(info);
 			cmd->clear_image(*output, {});
+			e.get_device().set_name(*output, ("sampled-output-" + std::to_string(&output - outputs)).c_str());
 		}
 
 		cmd->barrier(VK_PIPELINE_STAGE_2_CLEAR_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
@@ -212,6 +251,10 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		base_color.reset();
 		normal.reset();
 		depth.reset();
+
+		temporal_reservoir.reset();
+		output_reservoir.reset();
+		history_reservoir.reset();
 	}
 
 	uint32_t seed = 0;
@@ -259,6 +302,54 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
 		             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
 
+		struct TracePush
+		{
+			alignas(16) mat4 inv_view_projection;
+			alignas(16) vec3 camera_position;
+			uint32_t num_samples;
+			alignas(8) vec2 inv_resolution;
+			uint32_t num_geometries;
+			uint32_t seed;
+		} trace_push = {};
+
+		// Initial sampling + temporal reuse. (ReSTIR).
+		{
+			trace_push.inv_view_projection = context.get_render_parameters().inv_view_projection;
+			trace_push.camera_position = context.get_render_parameters().camera_position;
+			trace_push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
+			trace_push.inv_resolution.x = 1.0f / float(depth->get_width());
+			trace_push.inv_resolution.y = 1.0f / float(depth->get_height());
+			trace_push.seed = seed++;
+			cmd->push_constants(&trace_push, 0, sizeof(trace_push));
+
+			cmd->set_program("assets://shaders/restir/init_restir.comp");
+
+			cmd->set_storage_texture(1, 0, temporal_reservoir->get_view());
+			cmd->set_texture(1, 1, history_reservoir->get_view());
+			cmd->set_texture(1, 2, base_color->get_view());
+			cmd->set_texture(1, 3, normal->get_view());
+			cmd->set_texture(1, 4, depth->get_view());
+
+			cmd->dispatch((depth->get_width() + 7) / 8, (depth->get_height() + 7) / 8, 1);
+		}
+
+		cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
+		// Spatial ReSTIR.
+		{
+			trace_push.seed = seed++;
+			cmd->push_constants(&trace_push, 0, sizeof(trace_push));
+
+			cmd->set_program("assets://shaders/restir/spatial_restir.comp");
+			cmd->set_storage_texture(1, 0, output_reservoir->get_view());
+			cmd->set_texture(1, 1, temporal_reservoir->get_view());
+			cmd->dispatch((depth->get_width() + 7) / 8, (depth->get_height() + 7) / 8, 1);
+		}
+
+		cmd->barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+
 		cmd->set_program("assets://shaders/restir/sample_gbuffer.comp");
 
 		const struct
@@ -274,27 +365,14 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512 },
 			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 64, 512, 512 },
 			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 64, 1024, 0 },
+			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512 },
 		};
 
 		cmd->set_texture(1, 1, *cmd->get_device().get_resource_manager().get_image_view_blocking(
 			                 GRANITE_COMMON_RENDERER_DATA()->blue_noise_table));
+		cmd->set_texture(1, 5, output_reservoir->get_view());
 
-		struct Push
-		{
-			alignas(16) mat4 inv_view_projection;
-			alignas(16) vec3 camera_position;
-			uint32_t num_samples;
-			alignas(8) vec2 inv_resolution;
-			uint32_t num_geometries;
-			uint32_t seed;
-		} push = {};
-
-		push.inv_view_projection = context.get_render_parameters().inv_view_projection;
-		push.camera_position = context.get_render_parameters().camera_position;
-		push.num_geometries = geometry_buffer->get_create_info().size / sizeof(RTGeometry);
-		push.inv_resolution.x = 1.0f / float(depth->get_width());
-		push.inv_resolution.y = 1.0f / float(depth->get_height());
-		push.seed = seed++;
+		trace_push.seed = seed++;
 
 		cmd->set_texture(1, 2, base_color->get_view());
 		cmd->set_texture(1, 3, normal->get_view());
@@ -302,10 +380,10 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		for (auto &run : runs)
 		{
-			push.inv_resolution.x = 1.0f / float(run.view->get_view_width());
-			push.inv_resolution.y = 1.0f / float(run.view->get_view_height());
-			push.num_samples = run.num_samples;
-			cmd->push_constants(&push, 0, sizeof(push));
+			trace_push.inv_resolution.x = 1.0f / float(run.view->get_view_width());
+			trace_push.inv_resolution.y = 1.0f / float(run.view->get_view_height());
+			trace_push.num_samples = run.num_samples;
+			cmd->push_constants(&trace_push, 0, sizeof(trace_push));
 
 			cmd->set_storage_texture(1, 0, *run.view);
 			cmd->set_specialization_constant_mask(1);
@@ -329,6 +407,8 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		cmd->end_render_pass();
 		device.submit(cmd);
+
+		std::swap(output_reservoir, history_reservoir);
 	}
 
 	FPSCamera camera;

@@ -3,6 +3,7 @@
 #extension GL_EXT_samplerless_texture_functions : require
 #include "tracer.h"
 #include "random.h"
+#include "restir.h"
 #pragma optimize off
 
 layout(local_size_x = 8, local_size_y = 8) in;
@@ -12,6 +13,7 @@ layout(set = 1, binding = 1) uniform texture2DArray uBlue;
 layout(set = 1, binding = 2) uniform texture2D uBaseColor;
 layout(set = 1, binding = 3) uniform texture2D uNormal;
 layout(set = 1, binding = 4) uniform texture2D uT;
+layout(set = 1, binding = 5) uniform utexture2D uReservoir;
 
 layout(push_constant) uniform Registers
 {
@@ -37,6 +39,7 @@ const int METHOD_RANDOM_HEMISPHERE = 1;
 const int METHOD_STBN = 2;
 const int METHOD_RANDOM_HEMISPHERE_TEMPORAL = 3;
 const int METHOD_RANDOM_AREA_TEMPORAL = 4;
+const int METHOD_RESERVOIR = 5;
 
 vec3 ray_query_generate_hemisphere(vec3 normal, vec2 r)
 {
@@ -167,8 +170,28 @@ void main()
         light += lambertian;
         write_out = light;
     }
+    else if (METHOD == METHOD_RESERVOIR)
+    {
+        Geometry geom = geometry.data[1];
+        Material emissive = materials.data[geom.material_index];
 
-    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL)
+        vec2 light_extent = geom.bb_max.xz - geom.bb_min.xz;
+        float light_area = light_extent.x * light_extent.y;
+
+        ResolvedReservoir reservoir = decode_reservoir(texelFetch(uReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+
+        vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, unpackUnorm2x16(reservoir.samp));
+        vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
+        vec3 start_trace_pos = hit_position;
+        vec3 to_light = light_pos - start_trace_pos;
+        vec3 shadow_dir = normalize(to_light);
+        float r_squared = dot(to_light, to_light);
+        float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
+        float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
+        write_out = reservoir.W_y * base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
+    }
+
+    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL || METHOD == METHOD_RESERVOIR)
     {
         vec4 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy));
         imageStore(uImage, ivec2(gl_GlobalInvocationID.xy), mix(orig, vec4(write_out, 1.0), 0.05));

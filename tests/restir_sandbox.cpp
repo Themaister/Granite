@@ -87,7 +87,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		METHOD_COUNT
 	};
 
-	ImageHandle base_color, normal, depth;
+	ImageHandle emissive, base_color, normal, depth;
 	ImageHandle history_reservoir, temporal_reservoir, output_reservoir;
 
 	ImageHandle outputs[METHOD_COUNT];
@@ -100,12 +100,22 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		mat[0].base_color = vec3(1.0f);
 		mat[0].emissive = vec3(0.0f);
 		mat[1].base_color = vec3(1.0f);
-		mat[1].emissive = vec3(20.0f);
+		mat[1].emissive = vec3(2.0f);
 
 		for (int i = 0; i < 8; i++)
 		{
 			mat[2 + i].base_color = vec3(1.0f);
-			//mat[2 + i].emissive = vec3(0.1f + 0.2f * (i & 1), 0.1f + 0.1f * (i & 2), 0.1f + 0.05f * (i & 4));
+
+			if (i == 1)
+			{
+				//mat[2 + i].base_color = vec3(1.0f, 0.0f, 0.0f);
+				//mat[2 + i].emissive = vec3(10.0f, 0.0f, 0.0f);
+			}
+			else if (i == 6)
+			{
+				mat[2 + i].base_color = vec3(0.0f, 1.0f, 0.0f);
+				mat[2 + i].emissive = vec3(0.0f, 10.0f, 0.0f);
+			}
 		}
 
 		BufferCreateInfo bufinfo = {};
@@ -130,6 +140,14 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		geom.bb_min = vec3(-9.0f, 9.0f, -9.0f);
 		geom.bb_max = vec3(9.0f, 9.9f, 9.0f);
 		geom.material_index = 1;
+		geometries.push_back(geom);
+
+		// Pillar for shadows.
+		geom = {};
+		geom.type = GEOMETRY_TYPE_BOX;
+		geom.bb_min = vec3(-0.5f, 0.0f, -0.5f);
+		geom.bb_max = vec3(+0.5f, 10.0f, +0.5f);
+		geom.material_index = 0;
 		geometries.push_back(geom);
 
 		// Add some blockers that should shadow the light.
@@ -183,11 +201,13 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
 
+		emissive = device.create_image(info);
 		base_color = device.create_image(info);
 		normal = device.create_image(info);
 		info.format = VK_FORMAT_R32_SFLOAT;
 		depth = device.create_image(info);
 
+		device.set_name(*emissive, "emissive");
 		device.set_name(*base_color, "base-color");
 		device.set_name(*normal, "normal");
 		device.set_name(*depth, "depth");
@@ -257,6 +277,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		geometry_buffer.reset();
 		material_buffer.reset();
 		base_color.reset();
+		emissive.reset();
 		normal.reset();
 		depth.reset();
 
@@ -286,9 +307,10 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		{
 			cmd->set_program("assets://shaders/restir/trace_gbuffer.comp");
-			cmd->set_storage_texture(1, 0, base_color->get_view());
-			cmd->set_storage_texture(1, 1, normal->get_view());
-			cmd->set_storage_texture(1, 2, depth->get_view());
+			cmd->set_storage_texture(1, 0, emissive->get_view());
+			cmd->set_storage_texture(1, 1, base_color->get_view());
+			cmd->set_storage_texture(1, 2, normal->get_view());
+			cmd->set_storage_texture(1, 3, depth->get_view());
 
 			struct Push
 			{
@@ -381,14 +403,15 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		cmd->set_texture(1, 1, *cmd->get_device().get_resource_manager().get_image_view_blocking(
 			                 GRANITE_COMMON_RENDERER_DATA()->blue_noise_table));
-		cmd->set_texture(1, 5, output_reservoir->get_view());
+		cmd->set_texture(1, 6, output_reservoir->get_view());
 
 		trace_push.seed = seed++;
 		trace_push.sample_count = sample_count;
 
-		cmd->set_texture(1, 2, base_color->get_view());
-		cmd->set_texture(1, 3, normal->get_view());
-		cmd->set_texture(1, 4, depth->get_view());
+		cmd->set_texture(1, 2, emissive->get_view());
+		cmd->set_texture(1, 3, base_color->get_view());
+		cmd->set_texture(1, 4, normal->get_view());
+		cmd->set_texture(1, 5, depth->get_view());
 
 		for (auto &run : runs)
 		{

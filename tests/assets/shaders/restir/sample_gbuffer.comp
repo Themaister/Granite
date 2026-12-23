@@ -10,10 +10,11 @@ layout(local_size_x = 8, local_size_y = 8) in;
 
 layout(set = 1, binding = 0, rgba32f) uniform image2D uImage;
 layout(set = 1, binding = 1) uniform texture2DArray uBlue;
-layout(set = 1, binding = 2) uniform texture2D uBaseColor;
-layout(set = 1, binding = 3) uniform texture2D uNormal;
-layout(set = 1, binding = 4) uniform texture2D uT;
-layout(set = 1, binding = 5) uniform texture2D uReservoir;
+layout(set = 1, binding = 2) uniform texture2D uEmissive;
+layout(set = 1, binding = 3) uniform texture2D uBaseColor;
+layout(set = 1, binding = 4) uniform texture2D uNormal;
+layout(set = 1, binding = 5) uniform texture2D uT;
+layout(set = 1, binding = 6) uniform texture2D uReservoir;
 
 layout(push_constant) uniform Registers
 {
@@ -195,7 +196,9 @@ void main()
         }
     }
 
-    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL || METHOD == METHOD_RESERVOIR)
+    write_out += texelFetch(uEmissive, ivec2(gl_GlobalInvocationID.xy), 0).rgb;
+
+    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL)// || METHOD == METHOD_RESERVOIR)
     {
         vec3 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy)).rgb;
         vec3 new_value = orig + (write_out - orig) / float(registers.sample_count + 1);

@@ -7,9 +7,10 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 1, binding = 0) writeonly uniform image2D uBaseColor;
-layout(set = 1, binding = 1) writeonly uniform image2D uNormal;
-layout(set = 1, binding = 2) writeonly uniform image2D uT;
+layout(set = 1, binding = 0) writeonly uniform image2D uEmissive;
+layout(set = 1, binding = 1) writeonly uniform image2D uBaseColor;
+layout(set = 1, binding = 2) writeonly uniform image2D uNormal;
+layout(set = 1, binding = 3) writeonly uniform image2D uT;
 
 layout(push_constant) uniform Registers
 {
@@ -35,9 +36,11 @@ void main()
     {
         shading.base_color = vec3(0);
         shading.normal = vec3(0);
+        shading.emissive = vec3(0);
         t = 1e6;
     }
 
+    imageStore(uEmissive, ivec2(gl_GlobalInvocationID.xy), vec4(shading.emissive, 1));
     imageStore(uBaseColor, ivec2(gl_GlobalInvocationID.xy), vec4(shading.base_color, 1));
     imageStore(uNormal, ivec2(gl_GlobalInvocationID.xy), vec4(shading.normal, 0));
     imageStore(uT, ivec2(gl_GlobalInvocationID.xy), vec4(t));

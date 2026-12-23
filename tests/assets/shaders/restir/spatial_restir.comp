@@ -8,8 +8,8 @@
 
 layout(local_size_x = 8, local_size_y = 8) in;
 
-layout(set = 1, binding = 0) writeonly uniform uimage2D uReservoir;
-layout(set = 1, binding = 1) uniform utexture2D uTemporalReservoir;
+layout(set = 1, binding = 0) writeonly uniform image2D uReservoir;
+layout(set = 1, binding = 1) uniform texture2D uTemporalReservoir;
 layout(set = 1, binding = 2) uniform texture2D uBaseColor;
 layout(set = 1, binding = 3) uniform texture2D uNormal;
 layout(set = 1, binding = 4) uniform texture2D uT;
@@ -51,7 +51,7 @@ void main()
 
     {
         ResolvedReservoir self = decode_reservoir(
-                texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+                texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), 0));
 
         vec2 r = unpackUnorm2x16(self.samp);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
@@ -66,6 +66,7 @@ void main()
             base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
 
         float p_hat = length(lambertian);
+
         w_self = p_hat * self.W_y * self.M;
         if (update_reservoir(reservoir, self.samp, w_self, self.M, seed))
             winning_p_hat = p_hat;
@@ -87,7 +88,7 @@ void main()
         if (dot(neighbor_normal, normal) > 0.98 && abs(neighbor_t - t) < 0.2)
         {
             ResolvedReservoir neighbor = decode_reservoir(
-                    texelFetch(uTemporalReservoir, neighbor_coord, 0).xy);
+                    texelFetch(uTemporalReservoir, neighbor_coord, 0));
 
             if (is_reservoir_valid(neighbor))
             {
@@ -104,11 +105,18 @@ void main()
                 vec3 lambertian =
                     base_color * emissive.emissive * (light_area * cos_emitter * cos_receiver / (PI * r_squared));
 
-                // Hack to fight bias. Seems to kinda work?
+#if 1
+                // Hack to fight bias. Seems to kinda work? Should be close enough in practice.
+                // Takes some ideas from generalized pairwise MIS, but doesn't actually use them fully.
+                // The full formulation is kinda confusing and seems overkill for anything that doesn't reuse full paths.
+                // The basic gist of MIS is that canonical samples (center) should dominate a bit,
+                // and stronger p_hat should dominate.
                 if (w_self > 0.0 || neighbor.W_y == 0)
                     neighbor.M *= exp(-0.025 * float(offset.x * offset.x + offset.y * offset.y));
+#endif
 
                 float p_hat = length(lambertian);
+
                 if (update_reservoir(reservoir, neighbor.samp, p_hat * neighbor.W_y * neighbor.M, neighbor.M, seed))
                     winning_p_hat = p_hat;
             }
@@ -117,8 +125,8 @@ void main()
 
     if (winning_p_hat < 0.0)
     {
-        // We didn't pick anything? Reset reservoir.
-        reservoir = init_reservoir();
+        // We didn't pick anything? Just set weight to 0.
+        reservoir.W_y = 0.0;
     }
     else
     {
@@ -142,5 +150,5 @@ void main()
         reservoir.W_y = reservoir.W_sum / (reservoir.M * winning_p_hat);
     }
 
-    imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), encode_reservoir(reservoir).xyxy);
+    imageStore(uReservoir, ivec2(gl_GlobalInvocationID.xy), encode_reservoir(reservoir));
 }

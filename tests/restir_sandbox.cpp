@@ -178,7 +178,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 	void create_gbuffer(Device &device)
 	{
-		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R16G16B16A16_SFLOAT);
+		ImageCreateInfo info = ImageCreateInfo::render_target(1024, 1024, VK_FORMAT_R16G16B16A16_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -195,7 +195,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 	void create_reservoir(Device &device)
 	{
-		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32_UINT);
+		ImageCreateInfo info = ImageCreateInfo::render_target(1024, 1024, VK_FORMAT_R32G32B32A32_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -227,7 +227,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		create_gbuffer(e.get_device());
 		create_reservoir(e.get_device());
 
-		ImageCreateInfo info = ImageCreateInfo::render_target(512, 512, VK_FORMAT_R32G32B32A32_SFLOAT);
+		ImageCreateInfo info = ImageCreateInfo::render_target(1024, 1024, VK_FORMAT_R32G32B32A32_SFLOAT);
 		info.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 		info.layout = ImageLayout::General;
 		info.initial_layout = VK_IMAGE_LAYOUT_GENERAL;
@@ -369,13 +369,14 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			uint32_t num_samples;
 			uint32_t offset_x;
 			uint32_t offset_y;
+			float scale;
 		} runs[] = {
-			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0 },
-			//{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0 },
-			//{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512 },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512 },
-			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 16, 1024, 0 },
-			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512 },
+			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0, 0.5f },
+			//{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0, 0.5f },
+			//{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512, 0.5f },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512, 0.5f },
+			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 16, 1024, 0, 0.5f },
+			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512, 0.5f },
 		};
 
 		cmd->set_texture(1, 1, *cmd->get_device().get_resource_manager().get_image_view_blocking(
@@ -411,7 +412,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		for (auto &run : runs)
 		{
 			cmd->set_texture(0, 0, *run.view, StockSampler::LinearClamp);
-			cmd->set_viewport({ float(run.offset_x), float(run.offset_y), float(run.view->get_view_width()), float(run.view->get_view_height()), 0, 1 });
+			cmd->set_viewport({ float(run.offset_x), float(run.offset_y), float(run.view->get_view_width()) * run.scale, float(run.view->get_view_height()) * run.scale, 0, 1 });
 			CommandBufferUtil::draw_fullscreen_quad(*cmd,
 				"builtin://shaders/quad.vert", "builtin://shaders/blit.frag");
 		}

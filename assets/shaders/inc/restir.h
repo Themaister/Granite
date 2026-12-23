@@ -64,6 +64,7 @@ vec3 unpack_direction(uint v)
 	return vec3(r, g, b) / 511.0;
 }
 
+#if 0
 uvec2 encode_reservoir(Reservoir reservoir)
 {
 	uint wm = packHalf2x16(vec2(reservoir.W_y, reservoir.M));
@@ -75,5 +76,16 @@ ResolvedReservoir decode_reservoir(uvec2 encoded)
 	vec2 wm = unpackHalf2x16(encoded.y);
 	return ResolvedReservoir(encoded.x, wm.x, wm.y);
 }
+#else
+vec4 encode_reservoir(Reservoir reservoir)
+{
+	return vec4(unpackUnorm2x16(reservoir.samp), reservoir.W_y, reservoir.M);
+}
+
+ResolvedReservoir decode_reservoir(vec4 encoded)
+{
+	return ResolvedReservoir(packUnorm2x16(encoded.xy), encoded.z, encoded.w);
+}
+#endif
 
 #endif

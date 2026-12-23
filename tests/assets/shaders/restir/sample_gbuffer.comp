@@ -13,7 +13,7 @@ layout(set = 1, binding = 1) uniform texture2DArray uBlue;
 layout(set = 1, binding = 2) uniform texture2D uBaseColor;
 layout(set = 1, binding = 3) uniform texture2D uNormal;
 layout(set = 1, binding = 4) uniform texture2D uT;
-layout(set = 1, binding = 5) uniform utexture2D uReservoir;
+layout(set = 1, binding = 5) uniform texture2D uReservoir;
 
 layout(push_constant) uniform Registers
 {
@@ -179,7 +179,7 @@ void main()
         vec2 light_extent = geom.bb_max.xz - geom.bb_min.xz;
         float light_area = light_extent.x * light_extent.y;
 
-        ResolvedReservoir reservoir = decode_reservoir(texelFetch(uReservoir, ivec2(gl_GlobalInvocationID.xy), 0).xy);
+        ResolvedReservoir reservoir = decode_reservoir(texelFetch(uReservoir, ivec2(gl_GlobalInvocationID.xy), 0));
 
         if (is_reservoir_valid(reservoir))
         {

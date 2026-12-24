@@ -169,6 +169,79 @@ bool trace_geometry(Geometry geom, vec3 pos, vec3 dir, vec3 inv_dir, float tmax,
     return true;
 }
 
+vec3 reorient_normal(vec3 normal, vec3 tangent_space)
+{
+	vec3 up = abs(normal.y) > 0.999 ? vec3(0, 0, 1) : vec3(0, 1, 0);
+	vec3 right = normalize(cross(normal, up));
+	up = cross(right, normal);
+	return mat3(right, up, normal) * tangent_space;
+}
+
+bool generate_sphere_sample(vec3 pos, vec3 center, float radius, vec2 r, out vec3 shadow_dir, out float tmax, out float inv_p)
+{
+	vec3 to_light = center - pos;
+
+	float radius2 = radius * radius;
+	float to_light_len2 = dot(to_light, to_light);
+
+	// From PBRT v4. How to sample a sphere, section 6.2.4.
+	// Only consider case where we're outside sphere.
+	// Simplify the math a bit. No real need to compute alpha angles.
+	if (to_light_len2 <= radius2)
+		return false;
+
+	float sin_theta_max2 = radius2 / to_light_len2;
+	float min_cos_theta = sqrt(max(1.0 - sin_theta_max2, 0.0));
+
+	// PBRTv4 adds extra checks for smaller angles and recomputes in terms of Taylor expansion,
+	// but ignore that until it's a problem.
+
+	// We can now sample a cone over spherical angles instead.
+	// Sample uniformly between [min_cos_theta, 1.0].
+
+	const float PI = 3.1415628;
+	float angle = 2.0 * PI * (r.y - 0.5);
+	float cos_angle = cos(angle);
+	float sin_angle = sin(angle);
+	float n_align = mix(min_cos_theta, 1.0, r.x);
+	float cone_radius = sqrt(max(1.0 - n_align * n_align, 0.0));
+
+	shadow_dir = reorient_normal(normalize(to_light), vec3(cos_angle * cone_radius, sin_angle * cone_radius, n_align));
+
+	// We don't need to know exactly how long tmax to sphere surface is, we just need
+	// a tmax that is guaranteed land somewhere inside the sphere.
+	// That makes it a valid shadow ray.
+	// We make the assumption that there are no occluders inside the sphere.
+	// At maximum angle, we trace to the surface of the sphere.
+	// At minimum angle, we need to ensure that tmax + radius >= length(to_center), which
+	// is true, since tmax^2 + radius^2 + 2 * tmax * radius >= ||to_center||^2.
+	tmax = sqrt(to_light_len2 - radius2);
+
+	// Area of cone we're sampling in hemisphere terms.
+	inv_p = 2.0 * PI * (1.0 - min_cos_theta);
+
+	return true;
+}
+
+void generate_area_sample(vec3 pos, vec3 bb_min, vec3 bb_max, vec2 r, out vec3 shadow_dir, out float tmax, out float inv_p)
+{
+	vec2 light_extent = bb_max.xz - bb_min.xz;
+	float light_area = light_extent.x * light_extent.y;
+	vec2 light_pos_xz = mix(bb_min.xz, bb_max.xz, r);
+
+	// Assume area lights always send light from bottom face.
+	vec3 light_pos = vec3(light_pos_xz.x, bb_min.y, light_pos_xz.y);
+
+	vec3 to_light = light_pos - pos;
+	shadow_dir = normalize(to_light);
+	tmax = length(to_light);
+
+	// For area sampling of a flat surface, we pick an infinitesimal section p(X) * Area with probability p(X).
+	// In the Monte Carlo integral, these cancel as we make the area slice
+	// infinitely small.
+	inv_p = light_area;
+}
+
 bool trace_ray(vec3 pos, vec3 dir, float tmax, out float t, out ShadingParameters shading, int num_geometries, int ignore_index)
 {
     bool has_hit = false;

@@ -72,7 +72,7 @@ void main()
         // since emissive.emissive is in terms of intensity radiated per square meter.
         float w = p_hat;
 
-        if (update_reservoir(reservoir, packUnorm2x16(r), w, 1.0, seed))
+        if (update_reservoir(reservoir, uvec2(0, packUnorm2x16(r)), w, 1.0, seed))
             winning_p_hat = p_hat;
     }
 
@@ -85,7 +85,7 @@ void main()
     {
 #define PRIMARY_VISIBILITY
 #ifdef PRIMARY_VISIBILITY
-        vec2 r = unpackUnorm2x16(reservoir.samp);
+        vec2 r = unpackUnorm2x16(reservoir.samp.y);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
         vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
         vec3 to_light = light_pos - start_trace_pos;
@@ -110,7 +110,7 @@ void main()
     {
         prev.M = min(prev.M, MAX_M_FACTOR * reservoir.M);
 
-        vec2 r = unpackUnorm2x16(prev.samp);
+        vec2 r = unpackUnorm2x16(prev.samp.y);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
         vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
         vec3 to_light = light_pos - hit_position;

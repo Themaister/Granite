@@ -41,7 +41,8 @@ void main()
     Reservoir reservoir = init_reservoir();
     seed_t seed = seed_t(gl_GlobalInvocationID.xy, registers.seed * 37u);
 
-    Geometry geom = geometry.data[1];
+    const int AREA_INDEX = 1;
+    Geometry geom = geometry.data[AREA_INDEX];
     Material emissive = materials.data[geom.material_index];
     vec2 light_extent = geom.bb_max.xz - geom.bb_min.xz;
     float light_area = light_extent.x * light_extent.y;
@@ -53,7 +54,7 @@ void main()
         ResolvedReservoir self = decode_reservoir(
                 texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), 0));
 
-        vec2 r = unpackUnorm2x16(self.samp);
+        vec2 r = unpackUnorm2x16(self.samp.y);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
         vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
         vec3 to_light = light_pos - hit_position;
@@ -92,7 +93,7 @@ void main()
 
             if (is_reservoir_valid(neighbor))
             {
-                r = unpackUnorm2x16(neighbor.samp);
+                r = unpackUnorm2x16(neighbor.samp.y);
 
                 vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
                 vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
@@ -132,7 +133,7 @@ void main()
     {
 #define SECONDARY_VISIBILITY
 #ifdef SECONDARY_VISIBILITY
-        vec2 r = unpackUnorm2x16(reservoir.samp);
+        vec2 r = unpackUnorm2x16(reservoir.samp.y);
         vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, r);
         vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
         vec3 to_light = light_pos - start_trace_pos;
@@ -143,7 +144,6 @@ void main()
         // This should avoid heavy bias.
         ShadingParameters shading;
         float t;
-        const int AREA_INDEX = 1;
         if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries, AREA_INDEX))
             reservoir.W_sum = 0.0;
 #endif

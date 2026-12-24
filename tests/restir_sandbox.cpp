@@ -100,7 +100,7 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		mat[0].base_color = vec3(1.0f);
 		mat[0].emissive = vec3(0.0f);
 		mat[1].base_color = vec3(1.0f);
-		mat[1].emissive = vec3(2.0f);
+		mat[1].emissive = vec3(10.0f);
 
 		for (int i = 0; i < 8; i++)
 		{

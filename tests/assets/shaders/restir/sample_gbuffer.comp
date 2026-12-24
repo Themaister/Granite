@@ -259,7 +259,8 @@ void main()
     }
     else if (METHOD == METHOD_RESERVOIR)
     {
-        Geometry geom = geometry.data[1];
+        const uint AREA_INDEX = 1;
+        Geometry geom = geometry.data[AREA_INDEX];
         Material emissive = materials.data[geom.material_index];
 
         vec2 light_extent = geom.bb_max.xz - geom.bb_min.xz;
@@ -269,7 +270,7 @@ void main()
 
         if (is_reservoir_valid(reservoir))
         {
-            vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, unpackUnorm2x16(reservoir.samp));
+            vec2 light_pos_xz = mix(geom.bb_min.xz, geom.bb_max.xz, unpackUnorm2x16(reservoir.samp.y));
             vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
             vec3 start_trace_pos = hit_position;
             vec3 to_light = light_pos - start_trace_pos;

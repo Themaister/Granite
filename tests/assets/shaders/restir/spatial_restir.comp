@@ -137,13 +137,14 @@ void main()
         vec3 light_pos = vec3(light_pos_xz.x, geom.bb_min.y, light_pos_xz.y);
         vec3 to_light = light_pos - start_trace_pos;
         vec3 shadow_dir = normalize(to_light);
-        float tmax = length(to_light) - 0.001; // Ideally just ignore hits from the light we're testing.
+        float tmax = length(to_light);
 
         // After we have picked a final candidate, trace a secondary ray.
         // This should avoid heavy bias.
         ShadingParameters shading;
         float t;
-        if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries))
+        const int AREA_INDEX = 1;
+        if (trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries, AREA_INDEX))
             reservoir.W_sum = 0.0;
 #endif
 

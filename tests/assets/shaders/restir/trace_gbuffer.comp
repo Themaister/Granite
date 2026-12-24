@@ -30,7 +30,7 @@ void main()
 
     ShadingParameters shading;
     float t;
-    bool has_hit = trace_ray(registers.camera_position, dir, 1e6, t, shading, registers.num_geometries);
+    bool has_hit = trace_ray(registers.camera_position, dir, 1e6, t, shading, registers.num_geometries, -1);
 
     if (!has_hit)
     {

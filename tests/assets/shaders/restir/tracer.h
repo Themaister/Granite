@@ -169,7 +169,7 @@ bool trace_geometry(Geometry geom, vec3 pos, vec3 dir, vec3 inv_dir, float tmax,
     return true;
 }
 
-bool trace_ray(vec3 pos, vec3 dir, float tmax, out float t, out ShadingParameters shading, int num_geometries)
+bool trace_ray(vec3 pos, vec3 dir, float tmax, out float t, out ShadingParameters shading, int num_geometries, int ignore_index)
 {
     bool has_hit = false;
     vec3 inv_dir = 1.0 / dir;
@@ -177,6 +177,9 @@ bool trace_ray(vec3 pos, vec3 dir, float tmax, out float t, out ShadingParameter
     // Brute force, no BVH.
     for (int i = 0; i < num_geometries; i++)
     {
+    	if (i == ignore_index)
+    		continue;
+
         Geometry geom = geometry.data[i];
         float hit_t;
         ShadingParameters hit_shading;

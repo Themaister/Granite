@@ -155,57 +155,19 @@ void main()
         // For now, we have uniform distribution for the lights.
         // For better importance sample.
         const float INV_P_CEILING = 1.0 / P_CEILING;
-        const float INV_P_SPHERE = 1.0 / P_SPHERE;
+        const float INV_P_LIGHTS = 1.0 / P_SPHERE;
+
+        // Avoid self-intersections.
+        vec3 start_trace_pos = hit_position + 0.001 * normal;
 
         for (int i = 0; i < registers.num_samples; i++)
         {
             bool pick_ceiling = random1_iterate(seed) < P_CEILING;
-            Geometry geom = geometry.data[pick_ceiling ? CEILING_INDEX : SPHERE_INDEX];
-            Material emissive = materials.data[geom.material_index];
-            vec3 start_trace_pos = hit_position + 0.001 * normal;
+            int geom_index = pick_ceiling ? CEILING_INDEX : SPHERE_INDEX;
 
-            if (pick_ceiling)
-            {
-                vec3 shadow_dir;
-                float tmax;
-                float inv_p;
-                generate_area_sample(start_trace_pos, geom.bb_min, geom.bb_max,
-                    random2_iterate(seed), shadow_dir, tmax, inv_p);
-                float r_squared = tmax * tmax;
-
-                // Project the sampled area fragment onto hemisphere.
-                // This also has the effect of canceling the cos factor of emitter.
-                // So we can either treat this cosine factor as a projection of the area onto a sphere
-                // or we take lambertian emitter distribution (cosine hemisphere) into account.
-                float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
-                float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
-
-                // For area sampling of a flat surface, we pick an infinitesimal section p(X) * Area with probability p(X).
-                // In the Monte Carlo integral, these cancel as we make the area slice
-                // infinitely small.
-
-                // Shoot a shadow ray to check for visibility.
-                ShadingParameters shading;
-                if (!trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries, CEILING_INDEX))
-                    lambertian += base_color * emissive.emissive * (inv_p * cos_emitter * cos_receiver / (PI * r_squared)) * INV_P_CEILING;
-            }
-            else
-            {
-                vec3 center = 0.5 * (geom.bb_min + geom.bb_max);
-                float radius = 0.5 * (geom.bb_max.x - geom.bb_min.x);
-
-                vec3 shadow_dir;
-                float tmax;
-                float inv_p;
-                if (generate_sphere_sample(start_trace_pos, center, radius,
-                    random2_iterate(seed), shadow_dir, tmax, inv_p))
-                {
-                    float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
-                    ShadingParameters shading;
-                    if (!trace_ray(start_trace_pos, shadow_dir, tmax, t, shading, registers.num_geometries, SPHERE_INDEX))
-                        lambertian += base_color * emissive.emissive * cos_receiver * (inv_p / PI) * INV_P_SPHERE;
-                }
-            }
+            lambertian += base_color * sampled_radiance(
+                    start_trace_pos, normal, geom_index, random2_iterate(seed),
+                    registers.num_geometries) * (INV_P_LIGHTS / PI);
         }
 
         lambertian /= float(registers.num_samples);

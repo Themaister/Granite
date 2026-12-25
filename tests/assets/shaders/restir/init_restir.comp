@@ -52,13 +52,10 @@ void main()
         int geom_index = pick_random_light(random1_iterate(seed));
 
         vec2 r = random2_iterate(seed);
-        float inv_p;
-        vec3 lambertian = base_color * sampled_radiance(hit_position, normal, geom_index, r, 0, inv_p) / PI;
+        vec3 lambertian = base_color * sampled_radiance(hit_position, normal, geom_index, r, 0) / PI;
         float p_hat = length(lambertian);
 
-        inv_p *= INV_P_LIGHTS;
-
-        float w = p_hat * inv_p;
+        float w = p_hat * INV_P_LIGHTS;
 
         if (update_reservoir(reservoir, uvec2(geom_index, packUnorm2x16(r)), w, 1.0, seed))
             winning_p_hat = p_hat;
@@ -83,8 +80,7 @@ void main()
     {
         prev.M = min(prev.M, MAX_M_FACTOR * reservoir.M);
         vec2 r = unpackUnorm2x16(prev.samp.y);
-        float inv_p;
-        vec3 lambertian = sampled_radiance(hit_position, normal, int(prev.samp.x), r, 0, inv_p) *
+        vec3 lambertian = sampled_radiance(hit_position, normal, int(prev.samp.x), r, 0) *
             (base_color / PI);
         float p_hat = length(lambertian);
         if (update_reservoir(reservoir, prev.samp, p_hat * prev.W_y * prev.M, prev.M, seed))

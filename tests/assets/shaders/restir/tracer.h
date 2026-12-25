@@ -5,6 +5,16 @@
 spirv_instruction(set = "GLSL.std.450", id = 79) float spvNMin(float, float);
 spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
 
+const int CEILING_INDEX = 1;
+const int SPHERE_INDEX = 25;
+
+// For now, we have uniform distribution for the lights.
+// For better importance sample.
+const float P_CEILING = 0.5;
+const float P_SPHERE = 0.5;
+const float INV_P_CEILING = 1.0 / P_CEILING;
+const float INV_P_LIGHTS = 1.0 / P_SPHERE;
+
 struct Material
 {
     vec3 base_color;
@@ -309,5 +319,39 @@ vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_sha
 
 	return radiance;
 }
+
+bool sampled_visibility(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_shadow_geometries)
+{
+	Geometry geom = geometry.data[geom_index];
+	Material emissive = materials.data[geom.material_index];
+
+	vec3 shadow_dir = vec3(0.0);
+	float tmax = 0.0;
+	float inv_p = 0.0;
+	bool visible = false;
+
+	if (geom.type == GEOMETRY_TYPE_BOX)
+	{
+		generate_area_sample(pos, geom.bb_min, geom.bb_max, r, shadow_dir, tmax, inv_p);
+		visible = true;
+	}
+	else if (geom.type == GEOMETRY_TYPE_SPHERE)
+	{
+		vec3 center = 0.5 * (geom.bb_min + geom.bb_max);
+		float radius = 0.5 * (geom.bb_max.x - geom.bb_min.x);
+		visible = generate_sphere_sample(pos, center, radius, r, shadow_dir, tmax, inv_p);
+	}
+
+	if (visible)
+	{
+		ShadingParameters shading;
+		float t;
+		if (trace_ray(pos, shadow_dir, tmax, t, shading, num_shadow_geometries, geom_index))
+			visible = false;
+	}
+
+	return visible;
+}
+
 
 #endif

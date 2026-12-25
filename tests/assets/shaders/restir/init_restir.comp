@@ -49,12 +49,15 @@ void main()
     const int M = 32;
     for (int i = 0; i < M; i++)
     {
-        int geom_index = SPHERE_INDEX;
+        bool pick_ceiling = random1_iterate(seed) < P_CEILING;
+        int geom_index = pick_ceiling ? CEILING_INDEX : SPHERE_INDEX;
 
         vec2 r = random2_iterate(seed);
         float inv_p;
         vec3 lambertian = base_color * sampled_radiance(hit_position, normal, geom_index, r, 0, inv_p) / PI;
         float p_hat = length(lambertian);
+
+        inv_p *= INV_P_LIGHTS;
 
         float w = p_hat * inv_p;
 

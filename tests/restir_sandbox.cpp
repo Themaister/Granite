@@ -394,8 +394,8 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			float scale;
 		} runs[] = {
 			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0, 0.5f },
-			//{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0, 0.5f },
-			//{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 64, 0, 512, 0.5f },
+			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0, 0.5f },
+			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 16, 0, 512, 0.5f },
 			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512, 0.5f },
 			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 16, 1024, 0, 0.5f },
 			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512, 0.5f },

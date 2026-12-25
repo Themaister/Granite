@@ -151,15 +151,16 @@ void main()
 
         for (int i = 0; i < registers.num_samples; i++)
         {
-            bool pick_ceiling = random1_iterate(seed) < P_CEILING;
-            int geom_index = pick_ceiling ? CEILING_INDEX : SPHERE_INDEX;
+            int geom_index = pick_random_light(random1_iterate(seed));
             float inv_p;
 
             vec3 radiance = sampled_radiance(
                     start_trace_pos, normal, geom_index, random2_iterate(seed),
                     registers.num_geometries, inv_p);
 
-            lambertian += radiance * (base_color * inv_p * INV_P_LIGHTS / PI);
+            inv_p *= INV_P_LIGHTS;
+
+            lambertian += radiance * (base_color * inv_p / PI);
         }
 
         lambertian /= float(registers.num_samples);
@@ -181,7 +182,7 @@ void main()
 
     write_out += texelFetch(uEmissive, ivec2(gl_GlobalInvocationID.xy), 0).rgb;
 
-    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL)// || METHOD == METHOD_RESERVOIR)
+    if (METHOD == METHOD_RANDOM_HEMISPHERE_TEMPORAL || METHOD == METHOD_RANDOM_AREA_TEMPORAL || METHOD == METHOD_RESERVOIR)
     {
         vec3 orig = imageLoad(uImage, ivec2(gl_GlobalInvocationID.xy)).rgb;
         vec3 new_value = orig + (write_out - orig) / float(registers.sample_count + 1);

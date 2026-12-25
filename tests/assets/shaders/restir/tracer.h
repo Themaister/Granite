@@ -6,14 +6,16 @@ spirv_instruction(set = "GLSL.std.450", id = 79) float spvNMin(float, float);
 spirv_instruction(set = "GLSL.std.450", id = 80) float spvNMax(float, float);
 
 const int CEILING_INDEX = 1;
-const int SPHERE_INDEX = 25;
+const int SPHERE_INDEX = 18;
 
 // For now, we have uniform distribution for the lights.
-// For better importance sample.
-const float P_CEILING = 0.5;
-const float P_SPHERE = 0.5;
-const float INV_P_CEILING = 1.0 / P_CEILING;
-const float INV_P_LIGHTS = 1.0 / P_SPHERE;
+const float INV_P_LIGHTS = 4.0;
+
+int pick_random_light(float r)
+{
+	int index = clamp(int(r * INV_P_LIGHTS), 0, int(INV_P_LIGHTS - 1.0));
+	return index == 0 ? CEILING_INDEX : (SPHERE_INDEX + (index - 1));
+}
 
 struct Material
 {

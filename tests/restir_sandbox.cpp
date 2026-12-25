@@ -104,18 +104,14 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 		for (int i = 0; i < 8; i++)
 		{
-			mat[2 + i].base_color = vec3(1.0f);
+			float red = (i & 1) != 0;
+			float green = (i & 2) != 0;
+			float blue = (i & 4) != 0;
 
-			if (i == 1)
-			{
-				//mat[2 + i].base_color = vec3(1.0f, 0.0f, 0.0f);
-				//mat[2 + i].emissive = vec3(10.0f, 0.0f, 0.0f);
-			}
-			else if (i == 6)
-			{
-				mat[2 + i].base_color = vec3(0.0f, 1.0f, 0.0f);
-				mat[2 + i].emissive = vec3(0.0f, 10.0f, 0.0f);
-			}
+			mat[2 + i].base_color = vec3(red, green, blue);
+
+			if (i < 3)
+				mat[2 + i].emissive = 10.0f * vec3(red, green, blue) + 1.0f;
 		}
 
 		BufferCreateInfo bufinfo = {};
@@ -140,14 +136,6 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 		geom.bb_min = vec3(-9.0f, 9.0f, -9.0f);
 		geom.bb_max = vec3(9.0f, 9.9f, 9.0f);
 		geom.material_index = 1;
-		geometries.push_back(geom);
-
-		// Pillar for shadows.
-		geom = {};
-		geom.type = GEOMETRY_TYPE_BOX;
-		geom.bb_min = vec3(-0.5f, 0.0f, -0.5f);
-		geom.bb_max = vec3(+0.5f, 10.0f, +0.5f);
-		geom.material_index = 0;
 		geometries.push_back(geom);
 
 		// Add some blockers that should shadow the light.
@@ -180,12 +168,30 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 
 				geom = {};
 				geom.type = GEOMETRY_TYPE_SPHERE;
-				geom.bb_min = vec3(x, 2, z) - vec3(1.5f);
-				geom.bb_max = vec3(x, 2, z) + vec3(1.5f);
+				geom.bb_min = vec3(x, 2, z) - vec3(0.5f);
+				geom.bb_max = vec3(x, 2, z) + vec3(0.5f);
 				geom.material_index = material_index++;
 				geometries.push_back(geom);
 			}
 		}
+
+		// Pillars for shadows.
+		const vec3 pillar_extent = vec3(0.5f, 0.0f, 0.5f);
+		geom = {};
+		geom.material_index = 0;
+		geom.type = GEOMETRY_TYPE_BOX;
+
+		geom.bb_min = vec3(-2, 0.0f, -2) - pillar_extent;
+		geom.bb_max = vec3(-2, 10.0f, -2) + pillar_extent;
+		geometries.push_back(geom);
+
+		geom.bb_min = vec3(+2, 0.0f, -2) - pillar_extent;
+		geom.bb_max = vec3(+2, 10.0f, -2) + pillar_extent;
+		geometries.push_back(geom);
+
+		geom.bb_min = vec3(0, 0.0f, +1) - pillar_extent;
+		geom.bb_max = vec3(0, 10.0f, +1) + pillar_extent;
+		geometries.push_back(geom);
 
 		bufinfo.size = geometries.size() * sizeof(RTGeometry);
 		geometry_buffer = device.create_buffer(bufinfo, geometries.data());
@@ -394,9 +400,9 @@ struct ReSTIRApplication : Granite::Application, Granite::EventHandler
 			float scale;
 		} runs[] = {
 			{ &outputs[METHOD_DEBUG]->get_view(), METHOD_DEBUG, 0, 0, 0, 0.5f },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0, 0.5f },
-			{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 16, 0, 512, 0.5f },
-			{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512, 0.5f },
+			//{ &outputs[METHOD_RANDOM_HEMISPHERE]->get_view(), METHOD_RANDOM_HEMISPHERE, 16, 512, 0, 0.5f },
+			//{ &outputs[METHOD_SBTN]->get_view(), METHOD_SBTN, 16, 0, 512, 0.5f },
+			//{ &outputs[METHOD_RANDOM_HEMISPHERE_TEMPORAL]->get_view(), METHOD_RANDOM_HEMISPHERE_TEMPORAL, 16, 512, 512, 0.5f },
 			{ &outputs[METHOD_RANDOM_AREA_TEMPORAL]->get_view(), METHOD_RANDOM_AREA_TEMPORAL, 16, 1024, 0, 0.5f },
 			{ &outputs[METHOD_RESERVOIR]->get_view(), METHOD_RESERVOIR, 1, 1024, 512, 0.5f },
 		};

@@ -49,8 +49,7 @@ void main()
     const int M = 32;
     for (int i = 0; i < M; i++)
     {
-        bool pick_ceiling = random1_iterate(seed) < P_CEILING;
-        int geom_index = pick_ceiling ? CEILING_INDEX : SPHERE_INDEX;
+        int geom_index = pick_random_light(random1_iterate(seed));
 
         vec2 r = random2_iterate(seed);
         float inv_p;

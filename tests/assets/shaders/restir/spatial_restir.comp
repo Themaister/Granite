@@ -71,6 +71,9 @@ void main()
         const float DiskRadius = 30.0;
         ivec2 offset = ivec2(roundEven((r * 2.0 - 1.0) * DiskRadius));
 
+        if (all(equal(offset, ivec2(0))))
+            continue;
+
         ivec2 neighbor_coord = ivec2(gl_GlobalInvocationID.xy) + offset;
 
         vec3 neighbor_normal = texelFetch(uNormal, neighbor_coord, 0).xyz;
@@ -94,8 +97,8 @@ void main()
                 // The full formulation is kinda confusing and seems overkill for anything that doesn't reuse full paths.
                 // The basic gist of MIS is that canonical samples (center) should dominate a bit,
                 // and stronger p_hat should dominate.
-                if (w_self > 0.0 || neighbor.W_y == 0)
-                    neighbor.M *= exp(-0.025 * float(offset.x * offset.x + offset.y * offset.y));
+                if (w_self > 0.0 || neighbor.W_y == 0.0)
+                    neighbor.M *= exp(-0.015 * float(offset.x * offset.x + offset.y * offset.y));
 #endif
 
                 float p_hat = length(lambertian);

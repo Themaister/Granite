@@ -279,7 +279,7 @@ bool trace_ray(vec3 pos, vec3 dir, float tmax, out float t, out ShadingParameter
     return has_hit;
 }
 
-vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_shadow_geometries)
+vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_shadow_geometries, out float inv_p)
 {
 	Geometry geom = geometry.data[geom_index];
 	Material emissive = materials.data[geom.material_index];
@@ -287,7 +287,7 @@ vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_sha
 	vec3 radiance = vec3(0.0);
 	vec3 shadow_dir = vec3(0.0);
 	float tmax = 0.0;
-	float inv_p = 0.0;
+	inv_p = 0.0;
 
 	if (geom.type == GEOMETRY_TYPE_BOX)
 	{
@@ -295,7 +295,7 @@ vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_sha
 		float r_squared = tmax * tmax;
 		float cos_emitter = clamp(dot(vec3(0, -1, 0), -shadow_dir), 0.0, 1.0);
 		float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
-		radiance = emissive.emissive * (inv_p * cos_emitter * cos_receiver / r_squared);
+		radiance = emissive.emissive * (cos_emitter * cos_receiver / r_squared);
 	}
 	else if (geom.type == GEOMETRY_TYPE_SPHERE)
 	{
@@ -304,7 +304,7 @@ vec3 sampled_radiance(vec3 pos, vec3 normal, int geom_index, vec2 r, int num_sha
 		if (generate_sphere_sample(pos, center, radius, r, shadow_dir, tmax, inv_p))
 		{
 			float cos_receiver = clamp(dot(normal, shadow_dir), 0.0, 1.0);
-			radiance = emissive.emissive * cos_receiver * inv_p;
+			radiance = emissive.emissive * cos_receiver;
 		}
 	}
 

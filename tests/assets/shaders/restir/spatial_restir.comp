@@ -49,7 +49,8 @@ void main()
                 texelFetch(uTemporalReservoir, ivec2(gl_GlobalInvocationID.xy), 0));
 
         vec2 r = unpackUnorm2x16(self.samp.y);
-        vec3 lambertian = sampled_radiance(hit_position, normal, int(self.samp.x), r, 0) *
+        float inv_p;
+        vec3 lambertian = sampled_radiance(hit_position, normal, int(self.samp.x), r, 0, inv_p) *
             (base_color / PI);
         float p_hat = length(lambertian);
         w_self = p_hat * self.W_y * self.M;
@@ -83,7 +84,8 @@ void main()
             if (is_reservoir_valid(neighbor))
             {
                 r = unpackUnorm2x16(neighbor.samp.y);
-                vec3 lambertian = sampled_radiance(hit_position, normal, int(neighbor.samp.x), r, 0) *
+                float inv_p;
+                vec3 lambertian = sampled_radiance(hit_position, normal, int(neighbor.samp.x), r, 0, inv_p) *
                     (base_color / PI);
 
 #if 1

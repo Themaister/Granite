@@ -155,10 +155,13 @@ void main()
         {
             bool pick_ceiling = random1_iterate(seed) < P_CEILING;
             int geom_index = pick_ceiling ? CEILING_INDEX : SPHERE_INDEX;
+            float inv_p;
 
-            lambertian += base_color * sampled_radiance(
+            vec3 radiance = sampled_radiance(
                     start_trace_pos, normal, geom_index, random2_iterate(seed),
-                    registers.num_geometries) * (INV_P_LIGHTS / PI);
+                    registers.num_geometries, inv_p);
+
+            lambertian += radiance * (base_color * inv_p * INV_P_LIGHTS / PI);
         }
 
         lambertian /= float(registers.num_samples);
@@ -171,9 +174,10 @@ void main()
 
         if (is_reservoir_valid(reservoir))
         {
+            float inv_p;
             write_out = reservoir.W_y * sampled_radiance(hit_position, normal,
                     int(reservoir.samp.x),
-                    unpackUnorm2x16(reservoir.samp.y), 0) * (base_color / PI);
+                    unpackUnorm2x16(reservoir.samp.y), 0, inv_p) * (base_color / PI);
         }
     }
 

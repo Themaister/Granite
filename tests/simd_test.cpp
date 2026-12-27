@@ -90,12 +90,8 @@ static void test_frustum_cull()
 	{
 		float qnan = std::numeric_limits<float>::quiet_NaN();
 		vec4 nan_planes[6] = {
-			vec4(qnan, 0.0f, 0.0f, 0.0f),
-			vec4(0.0f, 0.0f, 0.0f, 1.0f),
-			vec4(0.0f, 0.0f, 0.0f, 1.0f),
-			vec4(0.0f, 0.0f, 0.0f, 1.0f),
-			vec4(0.0f, 0.0f, 0.0f, 1.0f),
-			vec4(0.0f, 0.0f, 0.0f, 1.0f),
+			vec4(qnan, 0.0f, 0.0f, 0.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f),
+			vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f),
 		};
 		AABB unit(vec3(-1.0f), vec3(1.0f));
 		if (SIMD::frustum_cull(unit, nan_planes))

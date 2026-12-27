@@ -33,7 +33,34 @@ namespace SIMD
 {
 static inline bool frustum_cull(const AABB &aabb, const vec4 *planes)
 {
-#if defined(__SSE3__)
+#if defined(__AVX__)
+	__m128 lo128 = _mm_loadu_ps(aabb.get_minimum4().data);
+	__m128 hi128 = _mm_loadu_ps(aabb.get_maximum4().data);
+	__m256 lo = _mm256_insertf128_ps(_mm256_castps128_ps256(lo128), lo128, 1);
+	__m256 hi = _mm256_insertf128_ps(_mm256_castps128_ps256(hi128), hi128, 1);
+	__m256 zero = _mm256_setzero_ps();
+
+#define COMPUTE_PLANE2(i)                                     \
+	__m256 p##i = _mm256_loadu_ps(planes[i].data);            \
+	__m256 mask##i = _mm256_cmp_ps(p##i, zero, _CMP_GT_OQ);   \
+	__m256 major_axis##i = _mm256_blendv_ps(lo, hi, mask##i); \
+	__m256 dotted##i = _mm256_mul_ps(p##i, major_axis##i)
+	COMPUTE_PLANE2(0);
+	COMPUTE_PLANE2(2);
+	COMPUTE_PLANE2(4);
+#undef COMPUTE_PLANE2
+
+	// Balanced-tree (x + y) + (z + w) reduction without microcoded horizontal adds.
+	__m256 pairs0123 = _mm256_add_ps(_mm256_shuffle_ps(dotted0, dotted2, _MM_SHUFFLE(2, 0, 2, 0)),
+	                                 _mm256_shuffle_ps(dotted0, dotted2, _MM_SHUFFLE(3, 1, 3, 1)));
+	__m256 sum0123 = _mm256_add_ps(_mm256_shuffle_ps(pairs0123, pairs0123, _MM_SHUFFLE(2, 0, 2, 0)),
+	                               _mm256_shuffle_ps(pairs0123, pairs0123, _MM_SHUFFLE(3, 1, 3, 1)));
+	__m256 pairs45 = _mm256_add_ps(dotted4, _mm256_shuffle_ps(dotted4, dotted4, _MM_SHUFFLE(2, 3, 0, 1)));
+	__m256 sum45 = _mm256_add_ps(pairs45, _mm256_shuffle_ps(pairs45, pairs45, _MM_SHUFFLE(1, 0, 3, 2)));
+	// Match >= 0.0f semantics (treat -0.0f as visible and NaN as culled).
+	__m256 outside = _mm256_or_ps(_mm256_cmp_ps(sum0123, zero, _CMP_NGE_UQ), _mm256_cmp_ps(sum45, zero, _CMP_NGE_UQ));
+	return _mm256_movemask_ps(outside) == 0;
+#elif defined(__SSE3__)
 	__m128 lo = _mm_loadu_ps(aabb.get_minimum4().data);
 	__m128 hi = _mm_loadu_ps(aabb.get_maximum4().data);
 	__m128 zero = _mm_setzero_ps();

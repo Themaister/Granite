@@ -5,6 +5,8 @@
 #include "transforms.hpp"
 #include "frustum.hpp"
 #include <assert.h>
+#include <float.h>
+#include <limits>
 #include <string.h>
 
 using namespace Granite;
@@ -67,6 +69,45 @@ static void test_frustum_cull()
 					exit(1);
 				}
 			}
+		}
+	}
+
+	// Touching the near plane of an ortho frustum produces dot product -0.0f on plane 2.
+	// It must remain visible to match Frustum::intersects_slow and NEON (>= 0.0f).
+	{
+		mat4 ortho_proj = ortho(-1.0f, 1.0f, -1.0f, 1.0f, 0.0f, 10.0f);
+		Frustum ortho_frustum;
+		ortho_frustum.build_planes(inverse(ortho_proj));
+		AABB near_touch(vec3(-0.5f, -0.5f, 0.0f), vec3(0.5f, 0.5f, 0.0f));
+		if (ortho_frustum.intersects_slow(near_touch) != SIMD::frustum_cull(near_touch, ortho_frustum.get_planes()))
+		{
+			LOGE("Frustum cull -0.0f boundary mismatch!\n");
+			exit(1);
+		}
+	}
+
+	// NaN plane components must be culled to match Frustum::intersects_slow (>= 0.0f).
+	{
+		float qnan = std::numeric_limits<float>::quiet_NaN();
+		vec4 nan_planes[6] = {
+			vec4(qnan, 0.0f, 0.0f, 0.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f),
+			vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f), vec4(0.0f, 0.0f, 0.0f, 1.0f),
+		};
+		AABB unit(vec3(-1.0f), vec3(1.0f));
+		if (SIMD::frustum_cull(unit, nan_planes))
+		{
+			LOGE("Frustum cull NaN plane should be culled!\n");
+			exit(1);
+		}
+	}
+
+	// Inverted/empty AABB must remain culled.
+	{
+		AABB empty(vec3(FLT_MAX), vec3(-FLT_MAX));
+		if (SIMD::frustum_cull(empty, frustum.get_planes()))
+		{
+			LOGE("Frustum cull inverted AABB should be culled!\n");
+			exit(1);
 		}
 	}
 }

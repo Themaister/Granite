@@ -36,10 +36,11 @@ static inline bool frustum_cull(const AABB &aabb, const vec4 *planes)
 #if defined(__SSE3__)
 	__m128 lo = _mm_loadu_ps(aabb.get_minimum4().data);
 	__m128 hi = _mm_loadu_ps(aabb.get_maximum4().data);
+	__m128 zero = _mm_setzero_ps();
 
 #define COMPUTE_PLANE(i) \
 	__m128 p##i = _mm_loadu_ps(planes[i].data); \
-	__m128 mask##i = _mm_cmpgt_ps(p##i, _mm_setzero_ps()); \
+	__m128 mask##i = _mm_cmpgt_ps(p##i, zero); \
 	__m128 major_axis##i = _mm_or_ps(_mm_and_ps(mask##i, hi), _mm_andnot_ps(mask##i, lo)); \
 	__m128 dotted##i = _mm_mul_ps(p##i, major_axis##i)
 	COMPUTE_PLANE(0);
@@ -48,16 +49,16 @@ static inline bool frustum_cull(const AABB &aabb, const vec4 *planes)
 	COMPUTE_PLANE(3);
 	COMPUTE_PLANE(4);
 	COMPUTE_PLANE(5);
+#undef COMPUTE_PLANE
 
 	__m128 merged01 = _mm_hadd_ps(dotted0, dotted1);
 	__m128 merged23 = _mm_hadd_ps(dotted2, dotted3);
 	__m128 merged45 = _mm_hadd_ps(dotted4, dotted5);
 	__m128 merged0123 = _mm_hadd_ps(merged01, merged23);
 	merged45 = _mm_hadd_ps(merged45, merged45);
-	__m128 merged = _mm_or_ps(merged0123, merged45);
-	// Sets bit if the sign bit is set.
-	int mask = _mm_movemask_ps(merged);
-	return mask == 0;
+	// Match >= 0.0f semantics (treat -0.0f as visible and NaN as culled).
+	__m128 outside = _mm_or_ps(_mm_cmpnge_ps(merged0123, zero), _mm_cmpnge_ps(merged45, zero));
+	return _mm_movemask_ps(outside) == 0;
 #elif defined(__ARM_NEON)
 	float32x4_t lo = vld1q_f32(aabb.get_minimum4().data);
 	float32x4_t hi = vld1q_f32(aabb.get_maximum4().data);
